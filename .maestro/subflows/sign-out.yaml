@@ -1,0 +1,20 @@
+appId: ${APP_ID}
+---
+- openLink: "magicscorebook://settings"
+- repeat:
+    times: 3
+    commands:
+      - runFlow:
+          when:
+            visible: "Ouvrir"
+          commands:
+            - tapOn: "Ouvrir"
+- extendedWaitUntil:
+    visible:
+      id: settings-sign-out
+    timeout: 10000
+- tapOn:
+    id: settings-sign-out
+- extendedWaitUntil:
+    visible: "Se connecter"
+    timeout: 10000

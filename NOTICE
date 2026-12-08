@@ -1,0 +1,16 @@
+RoundTale
+Copyright 2026 Joey (XPRN.dev)
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The RoundTale name, the RoundTale app icon and the brand artwork in the
+assets/ directory are not covered by that license. You may use them to build
+and test the app locally, but a version you distribute must use its own name
+and its own icon.
+
+RoundTale is an independent, unofficial app. It is not affiliated with,
+endorsed or sponsored by Wizards of the Coast. Magic: The Gathering is a
+trademark of Wizards of the Coast LLC.
+
+Card names and images are provided by the Scryfall API (https://scryfall.com).
+Scryfall is not produced by or endorsed by Wizards of the Coast.

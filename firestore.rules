@@ -1,0 +1,532 @@
+rules_version = '2';
+
+// RoundTale runs on the Firebase Spark plan, without Cloud Functions: every write comes
+// from the app, and these rules are the only server-side guarantee. Each multi-document
+// operation (claiming a handle, answering a friend request, rating a game, deleting an
+// account) is a batch or transaction whose documents check each other with getAfter().
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function me() {
+      return request.auth.uid;
+    }
+
+    function owns(uid) {
+      return signedIn() && me() == uid;
+    }
+
+    function changedKeys() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+
+    function validHandle(handle) {
+      return handle is string && handle.matches('^[a-z0-9_]{3,20}$');
+    }
+
+    function areFriends(uid, otherUid) {
+      return exists(/databases/$(database)/documents/users/$(uid)/friends/$(otherUid));
+    }
+
+    function gameBefore(gameId) {
+      return get(/databases/$(database)/documents/games/$(gameId)).data;
+    }
+
+    function gameAfter(gameId) {
+      return getAfter(/databases/$(database)/documents/games/$(gameId)).data;
+    }
+
+    function isGameMember(gameId) {
+      return signedIn() && me() in gameBefore(gameId).memberIds;
+    }
+
+    function isOrganizer(gameId) {
+      return signedIn() && gameBefore(gameId).organizerId == me();
+    }
+
+    // Account seats always use the id `{gameId}-{uid}`, so rules can find a player's seat.
+    function seatPath(gameId, uid) {
+      return /databases/$(database)/documents/games/$(gameId)/participants/$(gameId + '-' + uid);
+    }
+
+    // ---------------------------------------------------------------- Account deletion
+
+    // A deleting account first writes this marker, which it can never remove. A profile can
+    // be deleted and created again at will, so it cannot prove a deletion: the marker does.
+    // It is what lets an account remove its ratings and refused friend requests, and it
+    // stops the same account from rating or sending requests again afterwards.
+    function deleting(uid) {
+      return exists(/databases/$(database)/documents/deletedAccounts/$(uid));
+    }
+
+    match /deletedAccounts/{uid} {
+      allow get: if owns(uid);
+      allow create: if owns(uid)
+        && request.resource.data.keys().hasOnly(['deletedAt'])
+        && request.resource.data.deletedAt == request.time;
+      allow list, update, delete: if false;
+    }
+
+    // ---------------------------------------------------------------- Profiles & handles
+
+    // Profiles are readable by every signed-in player, so they carry public fields only:
+    // email and provider photo stay in Firebase Auth.
+    function validProfile(data) {
+      return data.uid == me()
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40
+        && data.locale in ['fr', 'en']
+        && validHandle(data.handle)
+        // The handle reservation must belong to this account once the batch is applied.
+        && getAfter(/databases/$(database)/documents/handles/$(data.handle)).data.uid == me();
+    }
+
+    match /profiles/{uid} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create: if owns(uid)
+        && request.resource.data.keys().hasOnly(['uid', 'handle', 'displayName', 'locale', 'updatedAt'])
+        && validProfile(request.resource.data);
+      allow update: if owns(uid)
+        && changedKeys().hasOnly(['handle', 'displayName', 'locale', 'updatedAt', 'email', 'photoUrl'])
+        && !('email' in request.resource.data)
+        && !('photoUrl' in request.resource.data)
+        && validProfile(request.resource.data)
+        // Renaming releases the previous handle in the same batch, so nobody hoards handles.
+        && (request.resource.data.handle == resource.data.get('handle', request.resource.data.handle)
+          || !existsAfter(/databases/$(database)/documents/handles/$(resource.data.handle)));
+      allow delete: if owns(uid);
+    }
+
+    match /handles/{handle} {
+      allow get: if signedIn();
+      allow list: if false;
+      // A handle is reserved together with the profile that uses it. A taken handle makes
+      // the write an update, which only its owner may perform.
+      allow create: if signedIn()
+        && validHandle(handle)
+        && request.resource.data.keys().hasOnly(['uid', 'claimedAt'])
+        && request.resource.data.uid == me()
+        && request.resource.data.claimedAt == request.time
+        && getAfter(/databases/$(database)/documents/profiles/$(me())).data.handle == handle;
+      allow update: if signedIn()
+        && resource.data.uid == me()
+        && request.resource.data.uid == me()
+        && request.resource.data.keys().hasOnly(['uid', 'claimedAt']);
+      // Released only in the batch that renames or deletes the profile, so a profile never
+      // points at a handle that somebody else could then claim.
+      allow delete: if signedIn() && resource.data.uid == me()
+        && (deleting(me())
+          || !existsAfter(/databases/$(database)/documents/profiles/$(me()))
+          || getAfter(/databases/$(database)/documents/profiles/$(me())).data.handle != handle);
+    }
+
+    // ---------------------------------------------------------------- Friends
+
+    function requestPath(fromUid, toUid) {
+      return /databases/$(database)/documents/friendRequests/$(fromUid + '_' + toUid);
+    }
+
+    function acceptedRequestAfter(uid, otherUid) {
+      return (existsAfter(requestPath(uid, otherUid)) && getAfter(requestPath(uid, otherUid)).data.status == 'accepted')
+        || (existsAfter(requestPath(otherUid, uid)) && getAfter(requestPath(otherUid, uid)).data.status == 'accepted');
+    }
+
+    match /friendRequests/{requestId} {
+      // `resource == null` lets a client check whether a request already exists, but only
+      // for an id that involves them: nobody can probe requests between two other players.
+      allow get: if signedIn()
+        && ((resource == null && requestId.split('_').size() == 2
+            && (requestId.split('_')[0] == me() || requestId.split('_')[1] == me()))
+          || (resource != null && (resource.data.fromUid == me() || resource.data.toUid == me())));
+      allow list: if signedIn()
+        && (resource.data.fromUid == me() || resource.data.toUid == me());
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['fromUid', 'toUid', 'status', 'createdAt', 'updatedAt'])
+        && request.resource.data.fromUid == me()
+        && request.resource.data.toUid is string
+        && request.resource.data.toUid != me()
+        && !deleting(me())
+        && requestId == me() + '_' + request.resource.data.toUid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && exists(/databases/$(database)/documents/profiles/$(request.resource.data.toUid))
+        && !areFriends(me(), request.resource.data.toUid)
+        && !(exists(requestPath(request.resource.data.toUid, me()))
+          && get(requestPath(request.resource.data.toUid, me())).data.status == 'pending');
+      allow update: if signedIn()
+        && request.resource.data.fromUid == resource.data.fromUid
+        && request.resource.data.toUid == resource.data.toUid
+        && request.resource.data.updatedAt == request.time
+        && (
+          // The recipient answers a pending request.
+          (resource.data.toUid == me()
+            && resource.data.status == 'pending'
+            && changedKeys().hasOnly(['status', 'updatedAt'])
+            && request.resource.data.status in ['accepted', 'declined'])
+          // The sender asks again, at the earliest 30 days after a refusal.
+          || (resource.data.fromUid == me()
+            && resource.data.status == 'declined'
+            && request.time > resource.data.updatedAt + duration.value(30, 'd')
+            && changedKeys().hasOnly(['status', 'createdAt', 'updatedAt'])
+            && request.resource.data.status == 'pending'
+            && request.resource.data.createdAt == request.time
+            && !areFriends(me(), resource.data.toUid))
+        );
+      // A sender cannot delete a refusal to skip the 30-day wait.
+      allow delete: if signedIn()
+        && (resource.data.toUid == me()
+          || (resource.data.fromUid == me()
+            && (resource.data.status != 'declined'
+              // Account deletion removes every request, once its marker is written.
+              || deleting(me()))));
+    }
+
+    match /users/{uid} {
+      allow read, write: if false;
+
+      // Friendship is mirrored on both accounts and only exists after an accepted request.
+      match /friends/{friendUid} {
+        allow read: if owns(uid);
+        allow create: if signedIn()
+          && (me() == uid || me() == friendUid)
+          && request.resource.data.keys().hasOnly(['uid', 'since'])
+          && request.resource.data.uid == friendUid
+          && request.resource.data.since == request.time
+          && acceptedRequestAfter(uid, friendUid);
+        allow update: if false;
+        // Either friend can end the friendship.
+        allow delete: if signedIn() && (me() == uid || me() == friendUid);
+      }
+
+      match /guests/{guestId} {
+        allow read, delete: if owns(uid);
+        allow create, update: if owns(uid)
+          && request.resource.data.keys().hasOnly(['id', 'displayName', 'createdAt', 'ownerId'])
+          && request.resource.data.displayName is string
+          && request.resource.data.displayName.size() >= 1
+          && request.resource.data.displayName.size() <= 60
+          && (!('ownerId' in request.resource.data) || request.resource.data.ownerId == uid);
+      }
+
+      // Other players write a notice only as part of the action it announces, checked
+      // through getAfter(): they can never send free-form notifications.
+      function validNotice(notificationId) {
+        let notice = request.resource.data;
+        return notice.keys().hasOnly(['kind', 'actorUid', 'targetId', 'createdAt', 'readAt'])
+          && notice.actorUid == me()
+          && notice.actorUid != uid
+          && notice.targetId is string
+          && notice.createdAt == request.time
+          && notice.readAt == null
+          && (
+            (notice.kind == 'friendRequest'
+              && notice.targetId == me() + '_' + uid
+              && notificationId == 'friendRequest_' + notice.targetId
+              && getAfter(requestPath(me(), uid)).data.status == 'pending'
+              && getAfter(requestPath(me(), uid)).data.updatedAt == request.time)
+            || (notice.kind == 'gameInvite'
+              && notificationId == 'gameInvite_' + notice.targetId
+              && gameAfter(notice.targetId).organizerId == me()
+              && !exists(seatPath(notice.targetId, uid))
+              && getAfter(seatPath(notice.targetId, uid)).data.response == 'pending')
+            || (notice.kind == 'gameUpdated'
+              && notificationId == 'gameUpdated_' + notice.targetId + '_' + string(gameAfter(notice.targetId).revision)
+              && gameAfter(notice.targetId).organizerId == me()
+              && uid in gameAfter(notice.targetId).memberIds
+              && exists(seatPath(notice.targetId, uid))
+              && get(seatPath(notice.targetId, uid)).data.response == 'accepted'
+              && gameAfter(notice.targetId).revision == gameBefore(notice.targetId).revision + 1)
+          );
+      }
+
+      match /notifications/{notificationId} {
+        allow read, delete: if owns(uid);
+        allow create: if signedIn() && validNotice(notificationId);
+        allow update: if (owns(uid) && changedKeys().hasOnly(['readAt']))
+          // A friend request sent again after a refusal, or a player invited again to a game
+          // they had been removed from, refreshes the earlier notice.
+          || (signedIn() && resource.data.kind in ['friendRequest', 'gameInvite']
+            && request.resource.data.kind == resource.data.kind
+            && validNotice(notificationId));
+      }
+    }
+
+    // ---------------------------------------------------------------- Games
+
+    function validCounters(data) {
+      return data.ratingCount is int && data.ratingCount >= 0
+        && data.ratingSum is int && data.ratingSum >= 0;
+    }
+
+    function optionalTime(value) {
+      return value == null || value is number || value is timestamp;
+    }
+
+    function shortString(value, maximum) {
+      return value is string && value.size() <= maximum;
+    }
+
+    // A commander snapshot from Scryfall; images only ever come from an https URL.
+    function validCommander(commander) {
+      return commander is map
+        && commander.keys().hasOnly(['id', 'name', 'oracleName', 'frenchName', 'imageUri'])
+        && shortString(commander.id, 100)
+        && shortString(commander.name, 200)
+        && (!('oracleName' in commander) || shortString(commander.oracleName, 200))
+        && (!('frenchName' in commander) || shortString(commander.frenchName, 200))
+        && (commander.get('imageUri', null) == null
+          || (shortString(commander.imageUri, 500) && commander.imageUri.matches('^https://.*')));
+    }
+
+    function validCommanders(commanders) {
+      return commanders is list && commanders.size() <= 2
+        && (commanders.size() < 1 || validCommander(commanders[0]))
+        && (commanders.size() < 2 || validCommander(commanders[1]));
+    }
+
+    function validResult(result) {
+      return result is map
+        && result.keys().hasOnly(['type', 'winnerParticipantId'])
+        && result.type in ['winner', 'draw', 'noContest']
+        && (result.get('winnerParticipantId', null) == null || shortString(result.winnerParticipantId, 200));
+    }
+
+    function validTracker(tracker) {
+      return tracker is map
+        && tracker.keys().hasOnly(['version', 'startingLife', 'players', 'markers', 'history'])
+        && (!('players' in tracker) || (tracker.players is map && tracker.players.size() <= 8))
+        && (!('markers' in tracker) || tracker.markers is map)
+        && (!('history' in tracker) || (tracker.history is list && tracker.history.size() <= 40));
+    }
+
+    // The fields written by client.ts, with their types. Members read the whole record,
+    // so it carries nothing else.
+    function validGame(data) {
+      return data.keys().hasOnly(['organizerId', 'memberIds', 'format', 'customFormatName', 'status',
+          'playedAt', 'startedAt', 'activeSegmentStartedAt', 'endedAt', 'accumulatedDurationMs',
+          'tracker', 'result', 'revision', 'ratingCount', 'ratingSum', 'lastCorrectionFields', 'updatedAt'])
+        && data.organizerId is string
+        && data.memberIds is list && data.memberIds.size() <= 8
+        && data.status in ['draft', 'live', 'paused', 'completed', 'cancelled']
+        && data.revision is int
+        && validCounters(data)
+        && (!('format' in data) || data.format in ['commander', 'standard', 'modern', 'pioneer', 'legacy',
+          'vintage', 'pauper', 'draft', 'sealed', 'brawl', 'other'])
+        && (!('customFormatName' in data) || data.customFormatName == null
+          || (data.customFormatName is string && data.customFormatName.size() <= 40))
+        && optionalTime(data.get('playedAt', null))
+        && optionalTime(data.get('startedAt', null))
+        && optionalTime(data.get('activeSegmentStartedAt', null))
+        && optionalTime(data.get('endedAt', null))
+        && optionalTime(data.get('updatedAt', null))
+        && (!('accumulatedDurationMs' in data) || (data.accumulatedDurationMs is number && data.accumulatedDurationMs >= 0))
+        && (!('tracker' in data) || data.tracker == null || validTracker(data.tracker))
+        && (!('result' in data) || data.result == null || validResult(data.result))
+        && (!('lastCorrectionFields' in data) || (data.lastCorrectionFields is list && data.lastCorrectionFields.size() <= 6));
+    }
+
+    // memberIds grants read access, so every member but the organizer needs their own
+    // account seat once the write is applied: nobody adds a stranger to a game, nor brings
+    // back a player who declined the game or detached it from their history.
+    function seatedMember(gameId, members, index) {
+      return members.size() <= index
+        || members[index] == me()
+        || holdsSeatAfter(seatPath(gameId, members[index]), members[index]);
+    }
+
+    // The path is built once by the caller: rules stop after 1000 expressions per request,
+    // and a full table checks eight seats.
+    function holdsSeatAfter(path, uid) {
+      return existsAfter(path)
+        && getAfter(path).data.userId == uid
+        && getAfter(path).data.response in ['organizer', 'pending', 'accepted'];
+    }
+
+    function seatedMembers(gameId, members) {
+      return seatedMember(gameId, members, 0) && seatedMember(gameId, members, 1)
+        && seatedMember(gameId, members, 2) && seatedMember(gameId, members, 3)
+        && seatedMember(gameId, members, 4) && seatedMember(gameId, members, 5)
+        && seatedMember(gameId, members, 6) && seatedMember(gameId, members, 7);
+    }
+
+    // The organizer manages the record and who may read it. memberIds must keep the
+    // organizer, stays within the 8 seats, and only lists seated players.
+    function organizerUpdate(gameId) {
+      return resource.data.organizerId == me()
+        && !changedKeys().hasAny(['organizerId', 'ratingCount', 'ratingSum'])
+        && request.resource.data.memberIds is list
+        && me() in request.resource.data.memberIds
+        && request.resource.data.memberIds.size() <= 8
+        // Checked only when the list changes: live tracker updates stay free of extra reads.
+        && (!changedKeys().hasAny(['memberIds']) || seatedMembers(gameId, request.resource.data.memberIds))
+        // A correction bumps the revision by exactly one, and only on a completed game.
+        && (request.resource.data.get('revision', 1) == resource.data.get('revision', 1)
+          || (resource.data.status == 'completed'
+            && request.resource.data.get('revision', 1) == resource.data.get('revision', 1) + 1));
+    }
+
+    // A player declines, detaches, or deletes their account: they leave memberIds.
+    function leaveGame() {
+      return resource.data.organizerId != me()
+        && me() in resource.data.memberIds
+        && changedKeys().hasOnly(['memberIds', 'updatedAt'])
+        && request.resource.data.memberIds.toSet() == resource.data.memberIds.toSet().difference([me()].toSet());
+    }
+
+    // A confirmed player adds their own score to the anonymous aggregate, once.
+    function addRating(gameId) {
+      let ratingPath = /databases/$(database)/documents/games/$(gameId)/ratings/$(me());
+      return changedKeys().hasOnly(['ratingCount', 'ratingSum', 'updatedAt'])
+        && !exists(ratingPath)
+        && existsAfter(ratingPath)
+        && request.resource.data.ratingCount == resource.data.ratingCount + 1
+        && request.resource.data.ratingSum == resource.data.ratingSum + getAfter(ratingPath).data.score;
+    }
+
+    // An organizer deleting their account hands the game to an accepted player.
+    function handOver(gameId) {
+      let successor = request.resource.data.organizerId;
+      return resource.data.organizerId == me()
+        && changedKeys().hasOnly(['organizerId', 'memberIds', 'updatedAt'])
+        && successor is string
+        && successor != me()
+        && successor in resource.data.memberIds
+        && get(seatPath(gameId, successor)).data.response == 'accepted'
+        && getAfter(seatPath(gameId, successor)).data.response == 'organizer'
+        && request.resource.data.memberIds.toSet() == resource.data.memberIds.toSet().difference([me()].toSet());
+    }
+
+    match /games/{gameId} {
+      allow get: if signedIn() && resource != null && me() in resource.data.memberIds;
+      allow list: if signedIn() && me() in resource.data.memberIds;
+      allow create: if signedIn()
+        && request.resource.data.organizerId == me()
+        && request.resource.data.memberIds is list
+        && request.resource.data.memberIds.size() >= 1
+        && request.resource.data.memberIds.size() <= 8
+        && request.resource.data.memberIds[0] == me()
+        && request.resource.data.status in ['draft', 'live', 'paused', 'completed']
+        && request.resource.data.revision == 1
+        && request.resource.data.ratingCount == 0
+        && request.resource.data.ratingSum == 0
+        && validGame(request.resource.data)
+        && seatedMembers(gameId, request.resource.data.memberIds);
+      allow update: if signedIn()
+        && validCounters(request.resource.data)
+        && optionalTime(request.resource.data.get('updatedAt', null))
+        && (organizerUpdate(gameId) && validGame(request.resource.data)
+          || leaveGame() || addRating(gameId) || handOver(gameId));
+      // Only while the organizer deletes their account, once they are its last member: a
+      // shared game is never deleted from the other players' history.
+      allow delete: if signedIn()
+        && resource.data.organizerId == me()
+        && resource.data.memberIds == [me()]
+        && deleting(me());
+
+      // A new seat is the organizer's own seat, a private guest, or a pending invitation
+      // sent to a friend. Only the invitee can turn an invitation into an accepted seat.
+      function validNewSeat(participantId) {
+        let seat = request.resource.data;
+        return seat.keys().hasAll(['kind', 'displayName', 'userId', 'response', 'seat'])
+          && seat.keys().hasOnly(['id', 'kind', 'displayName', 'userId', 'response', 'seat', 'commanders'])
+          && (!('id' in seat) || seat.id == participantId)
+          && seat.displayName is string && seat.displayName.size() <= 60
+          && seat.seat is int && seat.seat >= 0 && seat.seat < 8
+          && (!('commanders' in seat) || validCommanders(seat.commanders))
+          && ((seat.userId == null && seat.kind == 'guest' && seat.response == 'organizer')
+            || (seat.userId == me() && seat.kind == 'account' && seat.response == 'organizer'
+              && participantId == gameId + '-' + me())
+            || (seat.userId is string
+              && seat.userId != me()
+              && seat.kind == 'account'
+              && seat.response == 'pending'
+              && participantId == gameId + '-' + seat.userId
+              && areFriends(me(), seat.userId)));
+      }
+
+      match /participants/{participantId} {
+        allow read: if isGameMember(gameId);
+        allow create: if signedIn()
+          && gameAfter(gameId).organizerId == me()
+          && validNewSeat(participantId);
+        allow delete: if isOrganizer(gameId);
+        allow update: if signedIn() && (
+          // The organizer edits names, seats and commanders.
+          (isOrganizer(gameId)
+            && changedKeys().hasOnly(['displayName', 'seat', 'commanders'])
+            && request.resource.data.displayName is string && request.resource.data.displayName.size() <= 60
+            && request.resource.data.seat is int && request.resource.data.seat >= 0 && request.resource.data.seat < 8
+            && validCommanders(request.resource.data.get('commanders', [])))
+          // The invitee answers, or later detaches the game from their history.
+          || (resource.data.userId == me()
+            && changedKeys().hasOnly(['response', 'respondedAt'])
+            && request.resource.data.respondedAt == request.time
+            && ((resource.data.response == 'pending' && request.resource.data.response in ['accepted', 'declined'])
+              || (resource.data.response == 'accepted' && request.resource.data.response == 'detached')))
+          // A deleted account leaves an anonymous seat behind.
+          || (resource.data.userId == me()
+            && deleting(me())
+            && changedKeys().hasOnly(['userId', 'kind', 'displayName', 'response', 'anonymizedAt'])
+            && request.resource.data.userId == null
+            && request.resource.data.kind == 'guest'
+            && request.resource.data.response == 'detached'
+            && request.resource.data.displayName == ''
+            && request.resource.data.anonymizedAt == request.time)
+          // A departing organizer promotes their successor in the same batch as handOver().
+          || (isOrganizer(gameId)
+            && resource.data.response == 'accepted'
+            && gameAfter(gameId).organizerId == resource.data.userId
+            && changedKeys().hasOnly(['response'])
+            && request.resource.data.response == 'organizer')
+        );
+      }
+
+      // Individual scores are private, even from the organizer: only the anonymous
+      // ratingCount and ratingSum on the game are shared.
+      match /ratings/{uid} {
+        allow get: if owns(uid);
+        allow list, update: if false;
+        allow create: if owns(uid)
+          && request.resource.data.keys().hasOnly(['uid', 'score', 'createdAt'])
+          && request.resource.data.uid == uid
+          && request.resource.data.score is int
+          && request.resource.data.score >= 1
+          && request.resource.data.score <= 5
+          && request.resource.data.createdAt == request.time
+          && !deleting(uid)
+          && gameBefore(gameId).status == 'completed'
+          && get(seatPath(gameId, uid)).data.response in ['organizer', 'accepted']
+          && gameAfter(gameId).ratingCount == gameBefore(gameId).ratingCount + 1;
+        // Deleted with the account, once its marker is written, so it cannot be used to vote twice.
+        allow delete: if owns(uid) && deleting(uid);
+      }
+
+      match /revisions/{revisionId} {
+        allow read: if isGameMember(gameId);
+        allow create: if isOrganizer(gameId)
+          && request.resource.data.keys().hasOnly(['revision', 'correctedAt', 'correctedByUid', 'fields'])
+          && revisionId == string(gameAfter(gameId).revision)
+          && gameAfter(gameId).revision == gameBefore(gameId).revision + 1
+          && request.resource.data.revision == gameAfter(gameId).revision
+          && request.resource.data.correctedByUid == me()
+          && request.resource.data.correctedAt == request.time
+          && request.resource.data.fields is list
+          && request.resource.data.fields.size() <= 6;
+        // A deleted account drops its name from the correction history.
+        allow update: if signedIn()
+          && resource.data.correctedByUid == me()
+          && deleting(me())
+          && changedKeys().hasOnly(['correctedByUid'])
+          && request.resource.data.correctedByUid == null;
+        allow delete: if isOrganizer(gameId);
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

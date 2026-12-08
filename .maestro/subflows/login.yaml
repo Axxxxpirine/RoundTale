@@ -1,0 +1,23 @@
+appId: ${APP_ID}
+---
+- tapOn:
+    id: auth-email
+- eraseText
+- inputText: ${EMAIL}
+- pressKey: Enter
+- tapOn:
+    id: auth-password
+- eraseText
+- inputText: ${PASSWORD}
+- pressKey: Enter
+- tapOn:
+    id: auth-submit
+- extendedWaitUntil:
+    visible: "(Bonjour|Bonsoir), ${DISPLAY_NAME}|Enregistrer le mot de passe.*"
+    timeout: 15000
+- tapOn:
+    text: "Plus tard"
+    optional: true
+- extendedWaitUntil:
+    visible: "(Bonjour|Bonsoir), ${DISPLAY_NAME}"
+    timeout: 15000

@@ -1,0 +1,5 @@
+flows:
+  - flows/*
+testOutputDir: results
+executionOrder:
+  continueOnFailure: false

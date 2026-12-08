@@ -1,0 +1,218 @@
+appId: ${APP_ID}
+name: Parcours partagé avec deux comptes
+tags:
+  - ios
+  - e2e
+env:
+  PASSWORD: scorebook123
+---
+- clearKeychain
+- launchApp:
+    clearState: true
+    permissions:
+      all: allow
+- openLink: "magicscorebook://expo-development-client/?url=http%3A%2F%2F127.0.0.1%3A8081&disableOnboarding=1"
+- repeat:
+    times: 3
+    commands:
+      - runFlow:
+          when:
+            visible: "Ouvrir"
+          commands:
+            - tapOn: "Ouvrir"
+- extendedWaitUntil:
+    visible: "Adresse email|Runtime version:.*"
+    timeout: 60000
+- runFlow:
+    when:
+      visible: "Runtime version:.*"
+    commands:
+      - tapOn:
+          id: xmark
+- extendedWaitUntil:
+    visible: "Adresse email"
+    timeout: 30000
+
+# Joey envoie une demande d'amitié à Léa.
+- runFlow:
+    file: ../subflows/login.yaml
+    env:
+      EMAIL: joey.e2e@example.test
+      PASSWORD: ${PASSWORD}
+      DISPLAY_NAME: Joey E2E
+- tapOn:
+    id: tab-friends
+    retryTapIfNoChange: true
+- tapOn:
+    id: friend-search
+- inputText: lea_e2e
+- pressKey: Enter
+- extendedWaitUntil:
+    visible: "Demande envoyée à @lea_e2e."
+    timeout: 10000
+- runFlow:
+    file: ../subflows/sign-out.yaml
+
+# Léa accepte la demande.
+- runFlow:
+    file: ../subflows/login.yaml
+    env:
+      EMAIL: lea.e2e@example.test
+      PASSWORD: ${PASSWORD}
+      DISPLAY_NAME: Léa E2E
+- tapOn:
+    id: tab-friends
+    retryTapIfNoChange: true
+- extendedWaitUntil:
+    visible: ".*@joey_e2e.*"
+    timeout: 10000
+- tapOn:
+    id: friend-accept-e2e-joey
+- extendedWaitUntil:
+    visible: "Supprimer cet ami"
+    timeout: 10000
+- runFlow:
+    file: ../subflows/sign-out.yaml
+
+# Joey crée une partie Standard avec Léa et un invité.
+- runFlow:
+    file: ../subflows/login.yaml
+    env:
+      EMAIL: joey.e2e@example.test
+      PASSWORD: ${PASSWORD}
+      DISPLAY_NAME: Joey E2E
+- tapOn: "Nouvelle partie"
+- tapOn:
+    id: format-standard
+- tapOn:
+    id: new-game-friend-e2e-lea
+- tapOn:
+    id: new-game-guest
+- inputText: Nora E2E
+- pressKey: Enter
+- tapOn:
+    id: new-game-submit
+- scrollUntilVisible:
+    element:
+      text: "Pause"
+    direction: DOWN
+- tapOn: "Pause"
+- assertVisible: "Reprendre"
+- tapOn: "Reprendre"
+- assertVisible: "Terminer"
+
+# Le chrono et la session survivent à un redémarrage complet de l’app.
+- stopApp
+- launchApp
+- openLink: "magicscorebook://expo-development-client/?url=http%3A%2F%2F127.0.0.1%3A8081&disableOnboarding=1"
+- repeat:
+    times: 3
+    commands:
+      - runFlow:
+          when:
+            visible: "Ouvrir"
+          commands:
+            - tapOn: "Ouvrir"
+- runFlow:
+    when:
+      visible: "Runtime version:.*"
+    commands:
+      - tapOn:
+          id: xmark
+- extendedWaitUntil:
+    visible: "Reprendre la partie"
+    timeout: 30000
+- tapOn: "Reprendre la partie"
+- scrollUntilVisible:
+    element:
+      text: "Terminer"
+    direction: DOWN
+- assertVisible: "Terminer"
+- runFlow:
+    file: ../subflows/sign-out.yaml
+
+# Léa accepte l'invitation de partie.
+- runFlow:
+    file: ../subflows/login.yaml
+    env:
+      EMAIL: lea.e2e@example.test
+      PASSWORD: ${PASSWORD}
+      DISPLAY_NAME: Léa E2E
+- tapOn: "Voir l’invitation"
+- extendedWaitUntil:
+    visible: "Invitation à rejoindre la partie"
+    timeout: 10000
+- tapOn: "Accepter"
+- extendedWaitUntil:
+    notVisible: "Invitation à rejoindre la partie"
+    timeout: 10000
+- runFlow:
+    file: ../subflows/sign-out.yaml
+
+# Joey termine la partie, désigne Léa gagnante et note 4/5.
+- runFlow:
+    file: ../subflows/login.yaml
+    env:
+      EMAIL: joey.e2e@example.test
+      PASSWORD: ${PASSWORD}
+      DISPLAY_NAME: Joey E2E
+- tapOn: "Reprendre la partie"
+- scrollUntilVisible:
+    element:
+      text: "Terminer"
+    direction: DOWN
+- tapOn: "Terminer"
+- tapOn: "Léa E2E"
+- tapOn: "Confirmer le résultat"
+- extendedWaitUntil:
+    visible: "Gagnant · Léa E2E"
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      text: "4/5"
+    direction: DOWN
+- tapOn: "4/5"
+- extendedWaitUntil:
+    visible: "Note envoyée : 4 sur 5. Elle ne peut plus être modifiée."
+    timeout: 10000
+- runFlow:
+    file: ../subflows/sign-out.yaml
+
+# Léa note 5/5 et vérifie son historique partagé et ses statistiques.
+- runFlow:
+    file: ../subflows/login.yaml
+    env:
+      EMAIL: lea.e2e@example.test
+      PASSWORD: ${PASSWORD}
+      DISPLAY_NAME: Léa E2E
+- tapOn:
+    text: ".*Standard.*Gagnant · Léa E2E.*"
+- scrollUntilVisible:
+    element:
+      text: "5/5"
+    direction: DOWN
+- tapOn: "5/5"
+- extendedWaitUntil:
+    visible: "4.5/5 · 2 notes"
+    timeout: 15000
+- openLink: "magicscorebook://"
+- repeat:
+    times: 3
+    commands:
+      - runFlow:
+          when:
+            visible: "Ouvrir"
+          commands:
+            - tapOn: "Ouvrir"
+- extendedWaitUntil:
+    visible: "Profil, tab.*"
+    timeout: 10000
+- tapOn:
+    text: "Profil, tab.*"
+    retryTapIfNoChange: true
+- extendedWaitUntil:
+    visible: "Parties: 1"
+    timeout: 15000
+- assertVisible: "Victoires: 1"
+- assertVisible: "Taux de victoire: 100%"
+- takeScreenshot: two-account-ios-complete
