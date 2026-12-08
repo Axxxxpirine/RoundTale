@@ -20,6 +20,7 @@ import {
 } from '@/domain/gameTracker';
 import { normalizeCommanders } from '@/domain/commanders';
 import { applyGameEdit } from '@/domain/gameEditing';
+import type { AppLocale } from '@/i18n/locales';
 import type {
   CreateGameInput,
   EditGameInput,
@@ -83,7 +84,7 @@ interface AppState {
   clearSession: () => void;
   /** Signs out of Firebase and drops the local session. */
   signOut: () => Promise<void>;
-  setLocale: (locale: 'fr' | 'en') => void;
+  setLocale: (locale: AppLocale) => void;
   addFriendRequest: (handle: string) => Promise<'sent' | 'exists' | FriendRequestFailure>;
   respondFriendRequest: (friendUid: string, accept: boolean) => void;
   removeFriend: (friendUid: string) => void;

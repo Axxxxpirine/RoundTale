@@ -1,5 +1,4 @@
 import { Stack, router } from 'expo-router';
-import SegmentedControl from '@expo/ui/community/segmented-control';
 import { Alert, Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -17,12 +16,11 @@ import { showAdPrivacyOptions } from '@/services/ads';
 import { buyRemoveAds, restoreRemoveAds } from '@/services/purchases';
 import { useMonetizationStore } from '@/store/useMonetizationStore';
 import { authErrorKey, isAuthCancellation } from '@/services/firebase/authErrors';
-import { LOCALE_AUTONYMS } from '@/i18n/locales';
+import { LOCALE_AUTONYMS, toAppLocale } from '@/i18n/locales';
 
 export default function SettingsScreen() {
   const { t, i18n } = useTranslation();
   const theme = useTheme();
-  const setLocale = useAppStore((state) => state.setLocale);
   const signOut = useAppStore((state) => state.signOut);
   const clearSession = useAppStore((state) => state.clearSession);
   const user = useAppStore((state) => state.user);
@@ -49,11 +47,6 @@ export default function SettingsScreen() {
     else Alert.alert(t('settings.ads'), restored ? t('settings.adsRemoved') : t('settings.restoreNone'));
   };
   const [deleteError, setDeleteError] = useState<string | null>(null);
-
-  const changeLanguage = (locale: 'fr' | 'en') => {
-    setLocale(locale);
-    void i18n.changeLanguage(locale);
-  };
 
   const [leaving, setLeaving] = useState(false);
 
@@ -115,13 +108,10 @@ export default function SettingsScreen() {
         </View>
       ) : null}
       <SectionHeader title={t('settings.language')} />
-      <SegmentedControl
-        appearance={theme.dark ? 'dark' : 'light'}
-        onChange={(event) => changeLanguage(event.nativeEvent.selectedSegmentIndex === 0 ? 'fr' : 'en')}
-        selectedIndex={i18n.language === 'en' ? 1 : 0}
-        style={styles.languageControl}
-        values={[LOCALE_AUTONYMS['fr-FR'], LOCALE_AUTONYMS['en-US']]}
-      />
+      <Pressable testID="settings-language" accessibilityRole="button" accessibilityLabel={`${t('settings.language')}, ${LOCALE_AUTONYMS[toAppLocale(i18n.language)]}`} onPress={() => router.push('/language')} style={[styles.linkRow, styles.languageRow, { borderColor: theme.colors.line }]}>
+        <Text maxFontSizeMultiplier={1.5} style={[styles.linkText, { color: theme.colors.text }]}>{LOCALE_AUTONYMS[toAppLocale(i18n.language)]}</Text>
+        <AppIcon name="chevron" size={15} color={theme.colors.textMuted} />
+      </Pressable>
       <SectionHeader title={t('settings.ads')} />
       {adsRemoved ? (
         <Text testID="settings-ads-removed" maxFontSizeMultiplier={1.5} style={[styles.disclaimer, { color: theme.colors.textMuted }]}>{t('settings.adsRemoved')}</Text>
@@ -164,7 +154,7 @@ export default function SettingsScreen() {
 }
 
 const styles = StyleSheet.create({
-  languageControl: { minHeight: 44, marginBottom: 24 },
+  languageRow: { borderTopWidth: StyleSheet.hairlineWidth, borderBottomWidth: StyleSheet.hairlineWidth, marginBottom: 24 },
   links: { borderTopWidth: StyleSheet.hairlineWidth, borderBottomWidth: StyleSheet.hairlineWidth, marginBottom: 16 },
   linkRow: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingVertical: 12 },
   linkRowDivided: { borderTopWidth: StyleSheet.hairlineWidth },

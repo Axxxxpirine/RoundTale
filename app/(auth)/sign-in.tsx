@@ -7,6 +7,7 @@ import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleShee
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import i18n from '@/i18n';
+import { toAppLocale } from '@/i18n/locales';
 import type { z } from 'zod';
 
 import { BrandMark } from '@/components/ui/BrandMark';
@@ -42,7 +43,7 @@ export default function SignInScreen() {
 
   const completeFirebaseSignIn = async (identity: Awaited<ReturnType<typeof signInEmail>>) => {
     // A new profile starts in the language the app is already shown in.
-    const profile = await loadProfile(identity, i18n.language === 'en' ? 'en' : 'fr');
+    const profile = await loadProfile(identity, toAppLocale(i18n.language));
     if (profile) {
       setAuthenticatedUser(profile);
       router.replace('/(tabs)');

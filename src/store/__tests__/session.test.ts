@@ -11,7 +11,7 @@ import type { CreateGameInput, UserProfile } from '@/domain/types';
 import { signOutFirebase } from '@/services/firebase/client';
 import { useAppStore } from '@/store/useAppStore';
 
-const alice: UserProfile = { uid: 'alice', handle: 'alice', displayName: 'Alice', email: 'alice@example.com', photoUrl: null, locale: 'fr' };
+const alice: UserProfile = { uid: 'alice', handle: 'alice', displayName: 'Alice', email: 'alice@example.com', photoUrl: null, locale: 'fr-FR' };
 const bob: UserProfile = { ...alice, uid: 'bob', handle: 'bob', displayName: 'Bob' };
 
 function seedAccountData() {

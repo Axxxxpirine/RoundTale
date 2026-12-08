@@ -71,3 +71,8 @@ export function resolveProfileLocale(stored: unknown, preferred: DeviceLocale[])
   }
   return device;
 }
+
+/** i18next's current language as an AppLocale (it only ever holds one, but is typed as a string). */
+export function toAppLocale(language: string): AppLocale {
+  return isAppLocale(language) ? language : FALLBACK_LOCALE;
+}

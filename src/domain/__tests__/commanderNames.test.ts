@@ -18,6 +18,12 @@ describe('localized commander names', () => {
     expect(getCommanderDisplayName(bilingual, 'en-US')).toBe("Atraxa, Praetors' Voice");
   });
 
+  test('uses the Oracle name in every language other than French', () => {
+    for (const locale of ['de-DE', 'de-CH', 'it-IT', 'es-ES', 'es-419', 'pt-PT', 'pt-BR', 'en-GB']) {
+      expect(getCommanderDisplayName(bilingual, locale)).toBe("Atraxa, Praetors' Voice");
+    }
+  });
+
   test('keeps legacy snapshots readable', () => {
     const legacy: CommanderRef = { id: 'legacy', name: 'Atraxa', imageUri: null };
     expect(getCommanderDisplayName(legacy, 'fr')).toBe('Atraxa');

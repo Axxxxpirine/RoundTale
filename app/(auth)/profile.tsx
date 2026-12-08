@@ -11,6 +11,7 @@ import { BrandMark } from '@/components/ui/BrandMark';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
 import { NavigationBackButton } from '@/components/ui/NavigationBackButton';
 import { profileSchema } from '@/domain/schemas';
+import { toAppLocale } from '@/i18n/locales';
 import { claimProfile, currentFirebaseIdentity, type FirebaseIdentity } from '@/services/firebase/client';
 import { useAppStore } from '@/store/useAppStore';
 import { useTheme } from '@/theme/useTheme';
@@ -46,7 +47,7 @@ export default function ProfileSetupScreen() {
   const submit = async (values: Values) => {
     if (!identity) return;
     try {
-      const user = await claimProfile(identity, values.handle, values.displayName, i18n.language === 'en' ? 'en' : 'fr');
+      const user = await claimProfile(identity, values.handle, values.displayName, toAppLocale(i18n.language));
       setAuthenticatedUser(user);
       router.replace('/(tabs)');
     } catch (error) {

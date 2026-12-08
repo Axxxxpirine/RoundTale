@@ -46,8 +46,9 @@ let persistentCacheLoaded = false;
 let persistentCachePromise: Promise<void> | null = null;
 let lastRequestAt = 0;
 
-function cacheKey(query: string, format: GameFormat) {
-  return `${format}:${query}`;
+/** English-only results lack French names, so they never answer a bilingual search (and the reverse). */
+function cacheKey(query: string, format: GameFormat, includeFrench: boolean) {
+  return includeFrench ? `${format}:${query}` : `${format}:en:${query}`;
 }
 
 function quotedName(query: string) {
@@ -205,13 +206,15 @@ export async function searchCommanders(
   rawQuery: string,
   format: Extract<GameFormat, 'commander' | 'brawl'>,
   signal?: AbortSignal,
+  /** French interface: French printings first. Every other language searches English names only. */
+  includeFrench = true,
 ): Promise<CommanderSearchResult> {
   const query = rawQuery.trim().toLocaleLowerCase('en-US');
   if (query.length < 2) return { commanders: [], source: 'cache', stale: false };
 
   await loadPersistentCache();
   if (signal?.aborted) throw abortError();
-  const key = cacheKey(query, format);
+  const key = cacheKey(query, format, includeFrench);
   const cached = memoryCache.get(key);
   if (cached && Date.now() - cached.cachedAt <= CACHE_TTL_MS) {
     return { commanders: cached.commanders, source: 'cache', stale: false };
@@ -220,7 +223,7 @@ export async function searchCommanders(
   try {
     // French printings carry the official printed name. English results then
     // supplement cards that have never received a French paper printing.
-    const frenchCards = await fetchCommanderCards(query, format, 'fr', signal);
+    const frenchCards = includeFrench ? await fetchCommanderCards(query, format, 'fr', signal) : [];
     const englishCards = await fetchCommanderCards(query, format, 'en', signal);
     const byOracleId = new Map<string, CommanderRef>();
     for (const card of [...frenchCards, ...englishCards]) {

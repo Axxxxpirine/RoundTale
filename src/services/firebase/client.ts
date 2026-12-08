@@ -11,6 +11,7 @@ import { Platform } from 'react-native';
 import type { CommanderRef, Friend, Game, GameCorrection, GameCorrectionField, GameParticipant, GuestPlayer, Notification, UserProfile } from '@/domain/types';
 import { normalizeGameTracker } from '@/domain/gameTracker';
 import i18n from '@/i18n';
+import { isAppLocale, type AppLocale } from '@/i18n/locales';
 
 // Release builds always talk to the production Firebase project, whatever the
 // local .env files say: Expo also loads .env.local when exporting a Release
@@ -236,7 +237,7 @@ function appleFullName(fullName: AppleAuthentication.AppleAuthenticationFullName
   return formatted || fullName.nickname?.trim() || null;
 }
 
-export async function loadProfile(identity: FirebaseIdentity, locale: 'fr' | 'en'): Promise<UserProfile | null> {
+export async function loadProfile(identity: FirebaseIdentity, locale: AppLocale): Promise<UserProfile | null> {
   requireFirebase();
   const { firestoreModule, firestore } = await modules();
   const snapshot = await firestoreModule.getDoc(firestoreModule.doc(firestore, 'profiles', identity.uid));
@@ -253,12 +254,13 @@ export async function loadProfile(identity: FirebaseIdentity, locale: 'fr' | 'en
     ...identity,
     handle: profile.handle ?? '',
     displayName: profile.displayName ?? identity.displayName,
-    locale: profile.locale === 'en' || profile.locale === 'fr' ? profile.locale : locale,
+    // The raw value is kept: a bare `fr` / `en` from version 1.0.2 is resolved against the phone when shown.
+    locale: isAppLocale(profile.locale) || profile.locale === 'en' || profile.locale === 'fr' ? profile.locale : locale,
   };
 }
 
 /** Keeps the language chosen in Settings on the public profile, for every device. */
-export async function saveProfileLocaleRemote(uid: string, locale: 'fr' | 'en'): Promise<void> {
+export async function saveProfileLocaleRemote(uid: string, locale: AppLocale): Promise<void> {
   requireFirebase();
   const { firestoreModule, firestore } = await modules();
   await firestoreModule.updateDoc(firestoreModule.doc(firestore, 'profiles', uid), {
@@ -271,7 +273,7 @@ export async function saveProfileLocaleRemote(uid: string, locale: 'fr' | 'en'):
  * Reserves `handles/{handle}` and writes the public profile in one batch. A handle
  * already owned by somebody else turns the reservation into a refused update.
  */
-export async function claimProfile(identity: FirebaseIdentity, handle: string, displayName: string, locale: 'fr' | 'en'): Promise<UserProfile> {
+export async function claimProfile(identity: FirebaseIdentity, handle: string, displayName: string, locale: AppLocale): Promise<UserProfile> {
   requireFirebase();
   const { firestoreModule, firestore } = await modules();
   const handleRef = firestoreModule.doc(firestore, 'handles', handle);
@@ -906,25 +908,23 @@ export async function subscribeRemoteGuests(uid: string, onGuests: (guests: Gues
   }, listenerFailed('guests'));
 }
 
-export async function subscribeRemoteNotifications(uid: string, locale: 'fr' | 'en', onNotifications: (notifications: Notification[]) => void): Promise<() => void> {
+const NOTIFICATION_KINDS: readonly Notification['kind'][] = ['friendRequest', 'gameInvite', 'ratingReminder', 'gameUpdated'];
+
+export async function subscribeRemoteNotifications(uid: string, locale: AppLocale, onNotifications: (notifications: Notification[]) => void): Promise<() => void> {
   requireFirebase();
   const { firestoreModule, firestore } = await modules();
+  // Notices carry only their kind (firestore.rules refuses a title or body): the text is the reader's.
+  const translate = i18n.getFixedT(locale);
   return firestoreModule.onSnapshot(firestoreModule.collection(firestore, `users/${uid}/notifications`), (snapshot) => {
     if (!snapshot) return;
     onNotifications(snapshot.docs.map((document) => {
       const data = document.data();
-      const fallbackBody: Record<Notification['kind'], { fr: string; en: string }> = {
-        friendRequest: { fr: 'Vous avez reçu une demande d’amitié.', en: 'You received a friend request.' },
-        gameInvite: { fr: 'Une partie vous attend autour de la table.', en: 'A game is waiting for you at the table.' },
-        ratingReminder: { fr: 'Une partie terminée attend votre note.', en: 'A completed game is waiting for your rating.' },
-        gameUpdated: { fr: 'Les informations d’une partie ont été corrigées.', en: 'A game record was corrected.' },
-      };
       const kind = data.kind as Notification['kind'];
       return {
         id: document.id,
         kind,
         title: typeof data.title === 'string' ? data.title : 'RoundTale',
-        body: typeof data.body === 'string' ? data.body : fallbackBody[kind]?.[locale] ?? '',
+        body: typeof data.body === 'string' ? data.body : NOTIFICATION_KINDS.includes(kind) ? translate(`notifications.kinds.${kind}`) : '',
         createdAt: timestampMillis(data.createdAt, Date.now()) ?? Date.now(),
         readAt: timestampMillis(data.readAt, null),
         targetId: typeof data.targetId === 'string' ? data.targetId : null,

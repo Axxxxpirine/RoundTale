@@ -1,3 +1,5 @@
+import type { AppLocale } from '@/i18n/locales';
+
 export const GAME_FORMATS = [
   'commander',
   'standard',
@@ -123,7 +125,8 @@ export interface UserProfile {
   displayName: string;
   email: string;
   photoUrl: string | null;
-  locale: 'fr' | 'en';
+  /** A full variant chosen in Settings, or the bare `fr` / `en` written by version 1.0.2. */
+  locale: AppLocale | 'fr' | 'en';
   /** Anonymous Firebase account: usable without an email, can be linked later. */
   guest?: boolean;
 }

@@ -1,4 +1,4 @@
-import { baseLanguage, isAppLocale, resolveDeviceLocale, resolveProfileLocale } from '../locales';
+import { baseLanguage, isAppLocale, resolveDeviceLocale, resolveProfileLocale, toAppLocale } from '../locales';
 
 const d = (languageCode: string | null, regionCode: string | null = null) => ({ languageCode, regionCode });
 
@@ -50,4 +50,7 @@ test('helpers', () => {
   expect(isAppLocale('es-419')).toBe(true);
   expect(baseLanguage('es-419')).toBe('es');
   expect(baseLanguage('pt-BR')).toBe('pt');
+  expect(toAppLocale('de-CH')).toBe('de-CH');
+  expect(toAppLocale('en')).toBe('en-US');
+  expect(toAppLocale('dev')).toBe('en-US');
 });

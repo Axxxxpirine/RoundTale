@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 
 import { getCommanderDisplayName, getCommanderLimit, normalizeCommanders } from '@/domain/commanders';
 import type { CommanderRef, GameFormat } from '@/domain/types';
+import { baseLanguage } from '@/i18n/locales';
 import { searchCommanders } from '@/services/scryfall';
 import { useTheme } from '@/theme/useTheme';
 import { AppIcon } from '@/components/ui/AppIcon';
@@ -17,6 +18,7 @@ interface CommanderPickerProps {
 
 export function CommanderPicker({ format, value, onChange }: CommanderPickerProps) {
   const { t, i18n } = useTranslation();
+  const includeFrench = baseLanguage(i18n.language) === 'fr';
   const theme = useTheme();
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<CommanderRef[]>([]);
@@ -42,14 +44,14 @@ export function CommanderPicker({ format, value, onChange }: CommanderPickerProp
       setSearching(true);
       setFailed(false);
       setStale(false);
-      void searchCommanders(query, commanderFormat, controller.signal)
+      void searchCommanders(query, commanderFormat, controller.signal, includeFrench)
         .then((response) => { setResults(response.commanders); setStale(response.stale); setCompleted(true); })
         .catch((error: unknown) => { if (error instanceof Error && error.name !== 'AbortError') setFailed(true); })
         // An aborted search must not hide the spinner of the one that replaced it.
         .finally(() => { if (!controller.signal.aborted) setSearching(false); });
     }, 450);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [attempt, commanderFormat, query, visibleLimit]);
+  }, [attempt, commanderFormat, includeFrench, query, visibleLimit]);
 
   useEffect(() => {
     const normalized = normalizeCommanders(format, value);

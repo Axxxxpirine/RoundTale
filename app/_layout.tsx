@@ -1,6 +1,8 @@
 import '@/i18n';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { getLocales } from 'expo-localization';
+import { resolveProfileLocale, toAppLocale } from '@/i18n/locales';
 import NetInfo from '@react-native-community/netinfo';
 import { Stack, router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -35,7 +37,9 @@ export default function RootLayout() {
 function RootNavigation() {
   const theme = useTheme();
   const { i18n } = useTranslation();
-  const locale = useAppStore((state) => state.user?.locale);
+  const storedLocale = useAppStore((state) => state.user?.locale);
+  // A bare `fr` / `en` from version 1.0.2 is resolved against the phone, never written back.
+  const locale = useMemo(() => (storedLocale ? resolveProfileLocale(storedLocale, getLocales()) : undefined), [storedLocale]);
   const userId = useAppStore((state) => state.user?.uid);
   const replaceRemoteGames = useAppStore((state) => state.replaceRemoteGames);
   const replaceRemoteFriends = useAppStore((state) => state.replaceRemoteFriends);
@@ -120,14 +124,14 @@ function RootNavigation() {
     if (!firebaseEnabled || !userId) return;
     let active = true;
     let unsubscribe: (() => void) | undefined;
-    void subscribeRemoteNotifications(userId, locale === 'en' ? 'en' : 'fr', replaceRemoteNotifications)
+    void subscribeRemoteNotifications(userId, locale ?? toAppLocale(i18n.language), replaceRemoteNotifications)
       .then((stop) => { if (active) unsubscribe = stop; else stop(); })
       .catch(() => undefined);
     return () => {
       active = false;
       unsubscribe?.();
     };
-  }, [locale, replaceRemoteNotifications, userId]);
+  }, [i18n, locale, replaceRemoteNotifications, userId]);
 
   return (
     <View style={styles.root}>
@@ -153,6 +157,7 @@ function RootNavigation() {
         <Stack.Screen name="game/[id]/edit" />
         <Stack.Screen name="notifications" />
         <Stack.Screen name="settings" />
+        <Stack.Screen name="language" />
         <Stack.Screen name="legal" />
         <Stack.Screen name="link-account" />
       </Stack>
