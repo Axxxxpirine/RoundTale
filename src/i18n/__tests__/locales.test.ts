@@ -1,0 +1,53 @@
+import { baseLanguage, isAppLocale, resolveDeviceLocale, resolveProfileLocale } from '../locales';
+
+const d = (languageCode: string | null, regionCode: string | null = null) => ({ languageCode, regionCode });
+
+test('maps regions to variants', () => {
+  expect(resolveDeviceLocale([d('en', 'US')])).toBe('en-US');
+  for (const region of ['GB', 'IE', 'AU', 'NZ', 'ZA', 'IN', 'SG']) expect(resolveDeviceLocale([d('en', region)])).toBe('en-GB');
+  expect(resolveDeviceLocale([d('en', 'CA')])).toBe('en-US');
+  expect(resolveDeviceLocale([d('de', 'CH')])).toBe('de-CH');
+  expect(resolveDeviceLocale([d('de', 'LI')])).toBe('de-CH');
+  expect(resolveDeviceLocale([d('de', 'AT')])).toBe('de-DE');
+  expect(resolveDeviceLocale([d('es', 'ES')])).toBe('es-ES');
+  expect(resolveDeviceLocale([d('es', null)])).toBe('es-ES');
+  expect(resolveDeviceLocale([d('es', 'MX')])).toBe('es-419');
+  expect(resolveDeviceLocale([d('es', 'US')])).toBe('es-419');
+  expect(resolveDeviceLocale([d('pt', 'BR')])).toBe('pt-BR');
+  expect(resolveDeviceLocale([d('pt', 'PT')])).toBe('pt-PT');
+  expect(resolveDeviceLocale([d('pt', 'AO')])).toBe('pt-PT');
+  expect(resolveDeviceLocale([d('fr', 'CH')])).toBe('fr-FR');
+  expect(resolveDeviceLocale([d('it', 'CH')])).toBe('it-IT');
+});
+
+test('walks preferred languages in order, then falls back to en-US', () => {
+  expect(resolveDeviceLocale([d('ja', 'JP'), d('de', 'DE')])).toBe('de-DE');
+  expect(resolveDeviceLocale([d('ja', 'JP')])).toBe('en-US');
+  expect(resolveDeviceLocale([])).toBe('en-US');
+});
+
+test('an explicit variant in the profile wins over the phone', () => {
+  expect(resolveProfileLocale('pt-BR', [d('de', 'DE')])).toBe('pt-BR');
+  expect(resolveProfileLocale('fr-FR', [d('de', 'DE')])).toBe('fr-FR');
+});
+
+test('legacy fr/en values are kept only on a French or English phone', () => {
+  expect(resolveProfileLocale('fr', [d('de', 'DE')])).toBe('de-DE');
+  expect(resolveProfileLocale('fr', [d('pt', 'BR')])).toBe('pt-BR');
+  expect(resolveProfileLocale('fr', [d('ja', 'JP')])).toBe('en-US');
+  expect(resolveProfileLocale('en', [d('fr', 'FR')])).toBe('en-US');
+  expect(resolveProfileLocale('en', [d('en', 'GB')])).toBe('en-GB');
+  expect(resolveProfileLocale('fr', [d('en', 'GB')])).toBe('fr-FR');
+});
+
+test('missing or unknown values follow the phone', () => {
+  expect(resolveProfileLocale(undefined, [d('it', 'IT')])).toBe('it-IT');
+  expect(resolveProfileLocale('xx', [d('es', 'AR')])).toBe('es-419');
+});
+
+test('helpers', () => {
+  expect(isAppLocale('en')).toBe(false);
+  expect(isAppLocale('es-419')).toBe(true);
+  expect(baseLanguage('es-419')).toBe('es');
+  expect(baseLanguage('pt-BR')).toBe('pt');
+});
