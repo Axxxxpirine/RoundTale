@@ -18,8 +18,15 @@ export const LOCALE_AUTONYMS: Record<AppLocale, string> = {
   'pt-BR': 'Português (Brasil)',
 };
 
-/** The shape returned by expo-localization's getLocales(). */
-export type DeviceLocale = { languageCode: string | null; regionCode: string | null };
+/**
+ * The part of expo-localization's getLocales() used here. On iOS, regionCode is the phone's Region
+ * setting (identical for every language); languageRegionCode is the region of the language itself.
+ */
+export type DeviceLocale = { languageCode: string | null; languageRegionCode?: string | null; regionCode: string | null };
+
+function regionOf(locale: DeviceLocale): string | null {
+  return locale.languageRegionCode ?? locale.regionCode;
+}
 
 const BRITISH_ENGLISH_REGIONS = new Set(['GB', 'IE', 'AU', 'NZ', 'ZA', 'IN', 'SG']);
 const SWISS_GERMAN_REGIONS = new Set(['CH', 'LI']);
@@ -47,8 +54,8 @@ function variantFor(languageCode: string | null, regionCode: string | null): App
 
 /** First supported language among the phone's preferred ones, in order; English (US) otherwise. */
 export function resolveDeviceLocale(preferred: DeviceLocale[]): AppLocale {
-  for (const { languageCode, regionCode } of preferred) {
-    const variant = variantFor(languageCode, regionCode);
+  for (const locale of preferred) {
+    const variant = variantFor(locale.languageCode, regionOf(locale));
     if (variant) return variant;
   }
   return FALLBACK_LOCALE;
@@ -62,11 +69,11 @@ export function resolveDeviceLocale(preferred: DeviceLocale[]): AppLocale {
 export function resolveProfileLocale(stored: unknown, preferred: DeviceLocale[]): AppLocale {
   if (isAppLocale(stored)) return stored;
   const device = resolveDeviceLocale(preferred);
-  if ((stored === 'fr' || stored === 'en') && preferred.some((locale) => variantFor(locale.languageCode, locale.regionCode))) {
+  const firstSupported = preferred.find((locale) => variantFor(locale.languageCode, regionOf(locale)));
+  if ((stored === 'fr' || stored === 'en') && firstSupported) {
     const phoneLanguage = baseLanguage(device);
     if (phoneLanguage === 'fr' || phoneLanguage === 'en') {
-      const region = preferred.find((locale) => variantFor(locale.languageCode, locale.regionCode))?.regionCode ?? null;
-      return variantFor(stored, region) ?? device;
+      return variantFor(stored, regionOf(firstSupported)) ?? device;
     }
   }
   return device;

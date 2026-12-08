@@ -54,3 +54,18 @@ test('helpers', () => {
   expect(toAppLocale('en')).toBe('en-US');
   expect(toAppLocale('dev')).toBe('en-US');
 });
+
+// On iOS, regionCode is the phone's Region setting (the same for every language);
+// languageRegionCode is the region of the language itself (Português (Brasil) → BR).
+const dl = (languageCode: string, languageRegionCode: string | null, regionCode: string | null) => ({ languageCode, languageRegionCode, regionCode });
+
+test('the region of the chosen language wins over the Region setting', () => {
+  expect(resolveDeviceLocale([dl('pt', 'BR', 'JP')])).toBe('pt-BR');
+  expect(resolveDeviceLocale([dl('pt', 'BR', 'PT')])).toBe('pt-BR');
+  expect(resolveDeviceLocale([dl('ja', 'JP', 'JP'), dl('pt', 'BR', 'JP')])).toBe('pt-BR');
+  expect(resolveDeviceLocale([dl('en', 'GB', 'CH')])).toBe('en-GB');
+  expect(resolveDeviceLocale([dl('es', '419', 'ES')])).toBe('es-419');
+  expect(resolveDeviceLocale([dl('de', 'CH', 'DE')])).toBe('de-CH');
+  expect(resolveDeviceLocale([dl('pt', null, 'BR')])).toBe('pt-BR');
+  expect(resolveProfileLocale('en', [dl('en', 'GB', 'DE')])).toBe('en-GB');
+});
