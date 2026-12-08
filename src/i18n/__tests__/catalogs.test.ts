@@ -51,3 +51,16 @@ test('mergeCatalog overrides only the given leaves', () => {
   expect(merged.nav.games).toBe(enUS.nav.games);
   expect(enUS.nav.home).toBe('Home');
 });
+
+test('zero takes the plural in Brazilian Portuguese and keeps the singular in French', async () => {
+  await i18n.changeLanguage('pt-BR');
+  expect(i18n.t('games.showResults', { count: 0 })).toBe('Mostrar 0 partidas');
+  expect(i18n.t('games.ratingHidden', { count: 0 })).toBe('0 avaliações · média oculta');
+  expect(i18n.t('games.filtersActive', { count: 0 })).toBe('Filtrar partidas, 0 filtros ativos');
+  expect(i18n.t('games.showResults', { count: 1 })).toBe('Mostrar 1 partida');
+  await i18n.changeLanguage('es-419');
+  expect(i18n.t('games.ratingHidden', { count: 0 })).toBe('0 calificaciones · promedio oculto');
+  await i18n.changeLanguage('fr-FR');
+  expect(i18n.t('games.showResults', { count: 0 })).toBe('Afficher 0 partie');
+  expect(i18n.t('games.ratingHidden', { count: 0 })).toBe('0 note · moyenne masquée');
+});

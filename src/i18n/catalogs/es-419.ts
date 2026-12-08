@@ -24,6 +24,7 @@ export const esLatamDiff: DeepPartial<Catalog> = {
     ratingHidden_one: '{{count}} calificación · promedio oculto',
     ratingHidden_many: '{{count}} calificaciones · promedio oculto',
     ratingHidden_other: '{{count}} calificaciones · promedio oculto',
+    ratingHidden_zero: '{{count}} calificaciones · promedio oculto',
     ratingVisible_one: '{{average}}/5 · {{count}} calificación',
     ratingVisible_many: '{{average}}/5 · {{count}} calificaciones',
     ratingVisible_other: '{{average}}/5 · {{count}} calificaciones',

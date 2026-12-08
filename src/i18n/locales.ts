@@ -30,6 +30,10 @@ function regionOf(locale: DeviceLocale): string | null {
 
 const BRITISH_ENGLISH_REGIONS = new Set(['GB', 'IE', 'AU', 'NZ', 'ZA', 'IN', 'SG']);
 const SWISS_GERMAN_REGIONS = new Set(['CH', 'LI']);
+/** Spanish in the Americas (419 = Latin America as a whole); Spain and every other region get es-ES. */
+const LATIN_AMERICAN_SPANISH_REGIONS = new Set([
+  '419', 'AR', 'BO', 'CA', 'CL', 'CO', 'CR', 'CU', 'DO', 'EC', 'GT', 'HN', 'MX', 'NI', 'PA', 'PE', 'PR', 'PY', 'SV', 'US', 'UY', 'VE',
+]);
 
 export function isAppLocale(value: unknown): value is AppLocale {
   return typeof value === 'string' && (APP_LOCALES as readonly string[]).includes(value);
@@ -46,7 +50,7 @@ function variantFor(languageCode: string | null, regionCode: string | null): App
     case 'it': return 'it-IT';
     case 'en': return region && BRITISH_ENGLISH_REGIONS.has(region) ? 'en-GB' : 'en-US';
     case 'de': return region && SWISS_GERMAN_REGIONS.has(region) ? 'de-CH' : 'de-DE';
-    case 'es': return region === null || region === 'ES' ? 'es-ES' : 'es-419';
+    case 'es': return region && LATIN_AMERICAN_SPANISH_REGIONS.has(region) ? 'es-419' : 'es-ES';
     case 'pt': return region === 'BR' ? 'pt-BR' : 'pt-PT';
     default: return null;
   }

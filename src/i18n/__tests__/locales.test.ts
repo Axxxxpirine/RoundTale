@@ -69,3 +69,13 @@ test('the region of the chosen language wins over the Region setting', () => {
   expect(resolveDeviceLocale([dl('pt', null, 'BR')])).toBe('pt-BR');
   expect(resolveProfileLocale('en', [dl('en', 'GB', 'DE')])).toBe('en-GB');
 });
+
+test('Spanish outside Latin America stays European Spanish', () => {
+  expect(resolveDeviceLocale([dl('es', 'CH', 'CH')])).toBe('es-ES');
+  expect(resolveDeviceLocale([dl('es', 'FR', 'FR')])).toBe('es-ES');
+  expect(resolveDeviceLocale([dl('es', null, 'DE')])).toBe('es-ES');
+  expect(resolveDeviceLocale([dl('es', 'GQ', 'GQ')])).toBe('es-ES');
+  expect(resolveDeviceLocale([dl('es', 'MX', 'CH')])).toBe('es-419');
+  expect(resolveDeviceLocale([dl('es', 'CO', 'CO')])).toBe('es-419');
+  expect(resolveDeviceLocale([dl('es', '419', 'DE')])).toBe('es-419');
+});

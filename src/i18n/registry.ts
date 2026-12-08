@@ -24,7 +24,10 @@ export const CATALOGS: Record<AppLocale, Catalog> = {
   'pt-BR': ptBR,
 };
 
-/** Texts written in every catalog as _one, _many and _other (i18next plural forms). */
+/**
+ * Texts written in every catalog as _one, _many and _other (i18next plural forms). The three counts
+ * that can be 0 also have _zero, because CLDR puts 0 in "one" for French and Brazilian Portuguese only.
+ */
 export const PLURAL_KEYS = [
   'home.notificationsUnread',
   'games.filtersActive',
