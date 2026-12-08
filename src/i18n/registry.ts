@@ -2,6 +2,7 @@ import { enGBDiff } from './catalogs/en-GB';
 import { deDE } from './catalogs/de-DE';
 import { enUS } from './catalogs/en-US';
 import { frFR, type Catalog } from './catalogs/fr-FR';
+import { itIT } from './catalogs/it-IT';
 import type { AppLocale } from './locales';
 import { mergeCatalog } from './merge';
 import { toSwissGerman } from './swiss';
@@ -12,8 +13,8 @@ export const CATALOGS: Record<AppLocale, Catalog> = {
   'en-GB': mergeCatalog(enUS, enGBDiff),
   'de-DE': deDE,
   'de-CH': toSwissGerman(deDE),
+  'it-IT': itIT,
   // Not translated yet: shown in English until their catalogs are added.
-  'it-IT': enUS,
   'es-ES': enUS,
   'es-419': enUS,
   'pt-PT': enUS,
