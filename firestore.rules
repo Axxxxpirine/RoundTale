@@ -76,7 +76,8 @@ service cloud.firestore {
     function validProfile(data) {
       return data.uid == me()
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40
-        && data.locale in ['fr', 'en']
+        // `fr` and `en` are the values written by version 1.0.2, still in use.
+        && data.locale in ['fr', 'en', 'fr-FR', 'en-US', 'en-GB', 'de-DE', 'de-CH', 'it-IT', 'es-ES', 'es-419', 'pt-PT', 'pt-BR']
         && validHandle(data.handle)
         // The handle reservation must belong to this account once the batch is applied.
         && getAfter(/databases/$(database)/documents/handles/$(data.handle)).data.uid == me();
