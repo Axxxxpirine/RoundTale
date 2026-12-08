@@ -5,6 +5,8 @@ import { esLatamDiff } from './catalogs/es-419';
 import { esES } from './catalogs/es-ES';
 import { frFR, type Catalog } from './catalogs/fr-FR';
 import { itIT } from './catalogs/it-IT';
+import { ptBR } from './catalogs/pt-BR';
+import { ptPT } from './catalogs/pt-PT';
 import type { AppLocale } from './locales';
 import { mergeCatalog } from './merge';
 import { toSwissGerman } from './swiss';
@@ -18,9 +20,8 @@ export const CATALOGS: Record<AppLocale, Catalog> = {
   'it-IT': itIT,
   'es-ES': esES,
   'es-419': mergeCatalog(esES, esLatamDiff),
-  // Not translated yet: shown in English until their catalogs are added.
-  'pt-PT': enUS,
-  'pt-BR': enUS,
+  'pt-PT': ptPT,
+  'pt-BR': ptBR,
 };
 
 /** Texts written in every catalog as _one, _many and _other (i18next plural forms). */
