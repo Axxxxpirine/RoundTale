@@ -68,10 +68,10 @@ async function seedFriends(left, right) {
   });
 }
 
-function claimBatch(firestore, uid, handle, previousHandle) {
+function claimBatch(firestore, uid, handle, previousHandle, locale = 'fr') {
   const batch = writeBatch(firestore);
   batch.set(doc(firestore, 'handles', handle), { uid, claimedAt: serverTimestamp() });
-  batch.set(doc(firestore, 'profiles', uid), { uid, handle, displayName: 'Noa', locale: 'fr', updatedAt: serverTimestamp() });
+  batch.set(doc(firestore, 'profiles', uid), { uid, handle, displayName: 'Noa', locale, updatedAt: serverTimestamp() });
   if (previousHandle) batch.delete(doc(firestore, 'handles', previousHandle));
   return batch;
 }
@@ -80,6 +80,21 @@ describe('profiles and handles', () => {
   test('a new account reserves its handle together with its profile', async () => {
     await assertSucceeds(claimBatch(db('noa'), 'noa', 'noa_release').commit());
     await assertSucceeds(getDoc(doc(db('lea'), 'profiles', 'noa')));
+  });
+
+  test('a profile accepts the ten language variants and the 1.0.2 values, nothing else', async () => {
+    const accepted = ['fr', 'en', 'fr-FR', 'en-US', 'en-GB', 'de-DE', 'de-CH', 'it-IT', 'es-ES', 'es-419', 'pt-PT', 'pt-BR'];
+    for (const [index, locale] of accepted.entries()) {
+      await assertSucceeds(claimBatch(db(`ok${index}`), `ok${index}`, `ok${index}_h`, undefined, locale).commit());
+    }
+    for (const [index, locale] of ['xx', 'de', ''].entries()) {
+      await assertFails(claimBatch(db(`ko${index}`), `ko${index}`, `ko${index}_h`, undefined, locale).commit());
+    }
+  });
+
+  test('a 1.0.2 language can be replaced by a variant', async () => {
+    await seedAccounts('noa');
+    await assertSucceeds(updateDoc(doc(db('noa'), 'profiles', 'noa'), { locale: 'pt-BR', updatedAt: serverTimestamp() }));
   });
 
   test('a taken handle cannot be claimed', async () => {

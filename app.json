@@ -17,6 +17,9 @@
       "entitlements": {
         "com.apple.developer.devicecheck.appattest-environment": "production"
       },
+      "infoPlist": {
+        "CFBundleLocalizations": ["fr", "en", "en-GB", "de", "de-CH", "it", "es", "es-419", "pt-PT", "pt-BR"]
+      },
       "config": {
         "usesNonExemptEncryption": false
       }

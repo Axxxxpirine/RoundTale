@@ -87,6 +87,32 @@ describe('Scryfall commander search', () => {
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 
+  test('an English-only search sends a single lang:en request', async () => {
+    (globalThis.fetch as jest.Mock).mockResolvedValueOnce(response([englishCard]));
+
+    const result = await searchCommanders('Atraxa', 'commander', undefined, false);
+
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    expect(String((globalThis.fetch as jest.Mock).mock.calls[0][0])).toContain('lang%3Aen');
+    expect(result.commanders).toEqual([
+      { id: englishCard.oracle_id, name: oracleName, oracleName, imageUri: englishCard.image_uris.small },
+    ]);
+  });
+
+  test('French and English-only searches do not share the cache', async () => {
+    (globalThis.fetch as jest.Mock)
+      .mockResolvedValueOnce(response([englishCard]))
+      .mockResolvedValueOnce(response([frenchCard]))
+      .mockResolvedValueOnce(response([englishCard]));
+
+    await searchCommanders('Atraxa', 'commander', undefined, false);
+    const bilingual = await searchCommanders('Atraxa', 'commander');
+
+    expect(globalThis.fetch).toHaveBeenCalledTimes(3);
+    expect(bilingual.source).toBe('network');
+    expect(bilingual.commanders[0]?.frenchName).toBe(frenchCard.printed_name);
+  });
+
   test('builds the official French name from localized faces', async () => {
     const frenchFaces = {
       id: 'print-esika-fr',

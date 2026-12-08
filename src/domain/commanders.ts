@@ -3,8 +3,7 @@ import type { CommanderRef, GameFormat } from './types';
 export function getCommanderDisplayName(commander: CommanderRef, locale: string): string {
   const language = locale.toLocaleLowerCase('en-US').split('-')[0];
   if (language === 'fr') return commander.frenchName ?? commander.name;
-  if (language === 'en') return commander.oracleName ?? commander.name;
-  return commander.name;
+  return commander.oracleName ?? commander.name;
 }
 
 export function getCommanderIdentityKey(commander: CommanderRef): string {
