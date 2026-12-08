@@ -39,7 +39,6 @@ export const esLatamDiff: DeepPartial<Catalog> = {
     requestNetwork: 'No hay conexión. Revisa tu red y vuelve a intentarlo.',
   },
   profile: {
-    formats: 'Distribución de formatos',
     settings: 'Configuración y privacidad',
   },
   newGame: {
@@ -72,7 +71,7 @@ export const esLatamDiff: DeepPartial<Catalog> = {
     increaseLifeBy_other: 'Agregar {{count}} vidas',
     directEdit: 'Ingresar valor',
     commanderTaxHelp: 'El costo adicional aumenta en 2 cada vez que este comandante se lanza de nuevo desde la zona de mando.',
-    commanderDamageHelp: 'Cada punto agregado también quita una vida. El umbral oficial es 21 del mismo comandante.',
+    commanderDamageHelp: 'Cada punto agregado también quita una vida. El umbral oficial es de 21 del mismo comandante.',
   },
   editGame: {
     addPlayer: 'Agregar a {{name}} a la partida',
