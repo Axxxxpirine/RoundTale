@@ -3,7 +3,7 @@
     "name": "RoundTale",
     "slug": "magic-scorebook",
     "scheme": "magicscorebook",
-    "version": "1.0.2",
+    "version": "1.0.3",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -11,7 +11,7 @@
       "supportsTablet": false,
       "bundleIdentifier": "ch.joey.roundtale",
       "appleTeamId": "5FM4XV9BSQ",
-      "buildNumber": "12",
+      "buildNumber": "13",
       "googleServicesFile": "./GoogleService-Info.plist",
       "usesAppleSignIn": true,
       "entitlements": {
