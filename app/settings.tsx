@@ -17,6 +17,7 @@ import { showAdPrivacyOptions } from '@/services/ads';
 import { buyRemoveAds, restoreRemoveAds } from '@/services/purchases';
 import { useMonetizationStore } from '@/store/useMonetizationStore';
 import { authErrorKey, isAuthCancellation } from '@/services/firebase/authErrors';
+import { LOCALE_AUTONYMS } from '@/i18n/locales';
 
 export default function SettingsScreen() {
   const { t, i18n } = useTranslation();
@@ -119,7 +120,7 @@ export default function SettingsScreen() {
         onChange={(event) => changeLanguage(event.nativeEvent.selectedSegmentIndex === 0 ? 'fr' : 'en')}
         selectedIndex={i18n.language === 'en' ? 1 : 0}
         style={styles.languageControl}
-        values={[t('settings.french'), t('settings.english')]}
+        values={[LOCALE_AUTONYMS['fr-FR'], LOCALE_AUTONYMS['en-US']]}
       />
       <SectionHeader title={t('settings.ads')} />
       {adsRemoved ? (
