@@ -1,4 +1,4 @@
-import { applyGameEdit, getCorrectionFields } from '../gameEditing';
+import { applyGameEdit, editDurationMs, getCorrectionFields } from '../gameEditing';
 import { normalizeGameTracker } from '../gameTracker';
 import type { EditGameInput, Game, GameParticipant } from '../types';
 
@@ -46,4 +46,46 @@ test('rejects a future date, invalid duration, missing organizer or removed winn
 test('does not create a correction when facts are unchanged', () => {
   const original = subject();
   expect(applyGameEdit(original, edit(), 1_000_000)).toBe(original);
+});
+
+
+test('saving a timed game preserves fractional minutes, wall time and revisions', () => {
+  const original = { ...subject(), accumulatedDurationMs: 727_000, endedAt: 1_328_000 };
+  const durationMs = editDurationMs(original.accumulatedDurationMs, 12);
+  expect(durationMs).toBe(727_000);
+  expect(applyGameEdit(original, edit({ durationMs }), 2_000_000)).toBe(original);
+  const corrected = applyGameEdit(original, edit({ durationMs, format: 'modern' }), 2_000_000);
+  expect(corrected?.endedAt).toBe(original.endedAt);
+  expect(corrected?.corrections[0]?.fields).toEqual(['format']);
+  const shifted = applyGameEdit(original, edit({ durationMs: editDurationMs(727_000, 13) }), 2_000_000);
+  expect(shifted?.endedAt).toBe(1_381_000);
+  expect(applyGameEdit(original, edit({ durationMs: 780_000 }), 1_340_000)).toBeNull();
+});
+
+test.each([0, 43_000, 91_000_000])('a live duration outside manual input bounds (%i ms) survives an unrelated edit', (durationMs) => {
+  const original = { ...subject(), accumulatedDurationMs: durationMs, endedAt: 1_000 + durationMs };
+  const value = editDurationMs(durationMs, Math.max(1, Math.round(durationMs / 60_000)));
+  expect(applyGameEdit(original, edit({ durationMs: value, format: 'modern' }), 100_000_000)?.accumulatedDurationMs).toBe(durationMs);
+});
+
+test.each(['declined', 'detached'] as const)('preserves a recorded winner after the player has %s', (response) => {
+  const result = { type: 'winner' as const, winnerParticipantId: member.id };
+  const participants = [organizer, { ...member, response }];
+  const original = { ...subject(), participants, result };
+  const actual = applyGameEdit(original, edit({ participants, result, durationMs: 120_000 }), 200_000);
+  expect(actual?.result).toEqual(result);
+  expect(actual?.corrections[0]?.fields).toEqual(['duration']);
+  expect(applyGameEdit(original, edit({ participants: [organizer, { ...member, id: 'new' }], result }))).toBeNull();
+});
+
+test('correcting the date after account deletion preserves the anonymous winning seat', () => {
+  const result = { type: 'winner' as const, winnerParticipantId: member.id };
+  const participants: GameParticipant[] = [
+    organizer,
+    { ...member, userId: null, kind: 'guest', displayName: 'Anonymous', response: 'detached' },
+  ];
+  const original = { ...subject(), participants, result };
+  const updated = applyGameEdit(original, edit({ participants, result, playedAt: 2_000 }), 200_000);
+  expect(updated?.result).toEqual(result);
+  expect(updated?.corrections[0]?.fields).toEqual(['playedAt']);
 });

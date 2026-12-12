@@ -1,4 +1,4 @@
-import { Stack, router } from 'expo-router';
+import { Redirect, Stack, router } from 'expo-router';
 import { Alert, Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -24,6 +24,7 @@ export default function SettingsScreen() {
   const signOut = useAppStore((state) => state.signOut);
   const clearSession = useAppStore((state) => state.clearSession);
   const user = useAppStore((state) => state.user);
+  const deletionPending = useAppStore((state) => state.deletionPending);
   const [deleting, setDeleting] = useState(false);
   const adsRemoved = useMonetizationStore((state) => state.adsRemoved);
   const removeAdsPrice = useMonetizationStore((state) => state.removeAdsPrice);
@@ -36,6 +37,7 @@ export default function SettingsScreen() {
     const outcome = await buyRemoveAds();
     setBuying(false);
     if (outcome === 'purchased') Alert.alert(t('settings.ads'), t('settings.adsRemoved'));
+    else if (outcome === 'pending') Alert.alert(t('settings.ads'), t('settings.deferred'));
     else if (outcome === 'failed') Alert.alert(t('settings.ads'), t('settings.purchaseError'));
   };
 
@@ -47,13 +49,30 @@ export default function SettingsScreen() {
     else Alert.alert(t('settings.ads'), restored ? t('settings.adsRemoved') : t('settings.restoreNone'));
   };
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [guestExitGeneration, setGuestExitGeneration] = useState<number | null>(null);
+  const sessionGeneration = useAppStore((state) => state.sessionGeneration);
 
   const [leaving, setLeaving] = useState(false);
 
   const leave = async () => {
+    if (sessionGeneration !== useAppStore.getState().sessionGeneration) return;
     setLeaving(true);
     await signOut();
-    router.replace('/(auth)/sign-in');
+    if (!useAppStore.getState().user) router.replace('/(auth)/sign-in');
+  };
+
+  const confirmLeave = () => {
+    if (user?.guest && (!deletionPending || guestExitGeneration !== sessionGeneration)) return;
+    const unsynced = Object.keys(useAppStore.getState().pendingGames).length > 0;
+    if (!user?.guest && !unsynced) return void leave();
+    const warning = [
+      user?.guest && t('settings.guestDeletionSignOut'),
+      unsynced && t('settings.unsyncedSignOut'),
+    ].filter(Boolean).join('\n\n');
+    Alert.alert(t('profile.signOut'), warning, [
+      { text: t('common.cancel'), style: 'cancel' },
+      { text: t('profile.signOut'), style: 'destructive', onPress: () => void leave() },
+    ]);
   };
 
   const openLink = (url: string) => {
@@ -78,24 +97,50 @@ export default function SettingsScreen() {
     {
       text: t('settings.delete'), style: 'destructive', onPress: () => {
         void (async () => {
+          const generation = useAppStore.getState().sessionGeneration;
+          if (user?.uid !== useAppStore.getState().user?.uid) return;
+          let marked = deletionPending;
+          let dataErased = false;
           setDeleting(true);
           setDeleteError(null);
+          setGuestExitGeneration(null);
           try {
             if (firebaseEnabled && user?.uid) {
-              await deleteFirebaseAccount(askPassword);
+              await deleteFirebaseAccount(askPassword, () => { marked = true; }, () => { dataErased = true; });
+              if (generation !== useAppStore.getState().sessionGeneration) return;
               await signOutFirebase().catch(() => undefined);
             }
+            if (generation !== useAppStore.getState().sessionGeneration) return;
             clearSession();
             router.replace('/(auth)/sign-in');
           } catch (error) {
+            if (generation !== useAppStore.getState().sessionGeneration) return;
+            if (marked) useAppStore.setState({ deletionPending: true });
             setDeleting(false);
             if (isAuthCancellation(error)) return;
-            setDeleteError(authErrorKey(error) === 'auth.errors.wrongCredentials' ? t('settings.deleteWrongPassword') : t('settings.deleteError'));
+            if (user?.guest && dataErased) setGuestExitGeneration(generation);
+            setDeleteError(!user?.guest && authErrorKey(error) === 'auth.errors.wrongCredentials' ? t('settings.deleteWrongPassword') : t('settings.deleteError'));
           }
         })();
       },
     },
   ]);
+
+  if (!user) return <Redirect href="/(auth)/sign-in" />;
+  // A guest cannot sign back in. Keep their only session until Firestore cleanup
+  // finishes, then offer a warned exit only if the final Auth deletion failed.
+  if (deletionPending) return (
+    <Screen topInset={false} size="auth">
+      <Stack.Screen options={{ title: t('settings.delete'), headerBackVisible: false, gestureEnabled: false }} />
+      <Text accessibilityRole="alert" style={[styles.disclaimer, { color: theme.colors.text }]}>{t('settings.resumeDeletion')}</Text>
+      <PrimaryButton testID="resume-deletion" tone="danger" label={t('settings.delete')} loading={deleting} disabled={leaving} onPress={confirmDelete} />
+      {deleteError && <Text accessibilityRole="alert" style={[styles.deleteError, { color: theme.colors.error }]}>{deleteError}</Text>}
+      <Pressable accessibilityRole="link" style={styles.linkRow} onPress={() => openLink(SUPPORT_URL)}>
+        <Text style={[styles.linkText, { color: theme.colors.teal }]}>{t('settings.support')}</Text>
+      </Pressable>
+      {(!user.guest || guestExitGeneration === sessionGeneration) && <PrimaryButton testID="deletion-sign-out" tone="secondary" label={t('profile.signOut')} loading={leaving} disabled={deleting} onPress={confirmLeave} />}
+    </Screen>
+  );
 
   return (
     <Screen topInset={false}>
@@ -128,9 +173,15 @@ export default function SettingsScreen() {
           <Text maxFontSizeMultiplier={1.5} style={[styles.linkText, { color: theme.colors.text }]}>{t('settings.privacyPolicy')}</Text>
           <AppIcon name="chevron" size={15} color={theme.colors.textMuted} />
         </Pressable>
-        {privacyOptionsRequired && !adsRemoved ? (
-          <Pressable testID="settings-ad-privacy" accessibilityRole="button" onPress={() => void showAdPrivacyOptions().catch(() => undefined)} style={[styles.linkRow, styles.linkRowDivided, { borderTopColor: theme.colors.line }]}>
+        {privacyOptionsRequired ? (
+          <Pressable testID="settings-ad-privacy" accessibilityRole="button" onPress={() => void showAdPrivacyOptions().catch(() => Alert.alert(t('settings.adPrivacy'), t('settings.adError')))} style={[styles.linkRow, styles.linkRowDivided, { borderTopColor: theme.colors.line }]}>
             <Text maxFontSizeMultiplier={1.5} style={[styles.linkText, { color: theme.colors.text }]}>{t('settings.adPrivacy')}</Text>
+            <AppIcon name="chevron" size={15} color={theme.colors.textMuted} />
+          </Pressable>
+        ) : null}
+        {!adsRemoved ? (
+          <Pressable testID="settings-report-ad" accessibilityRole="link" onPress={() => openLink(`mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent('RoundTale · ' + t('settings.adReport'))}`)} style={[styles.linkRow, styles.linkRowDivided, { borderTopColor: theme.colors.line }]}>
+            <Text maxFontSizeMultiplier={1.5} style={[styles.linkText, { color: theme.colors.text }]}>{t('settings.adReport')}</Text>
             <AppIcon name="chevron" size={15} color={theme.colors.textMuted} />
           </Pressable>
         ) : null}
@@ -144,9 +195,9 @@ export default function SettingsScreen() {
         <Text maxFontSizeMultiplier={1.5} style={[styles.linkText, { color: theme.colors.teal }]}>{t('legal.title')}</Text>
         <AppIcon name="chevron" size={15} color={theme.colors.textMuted} />
       </Pressable>
-      {user?.guest ? null : <PrimaryButton testID="settings-sign-out" tone="secondary" label={t('profile.signOut')} icon="signOut" loading={leaving} onPress={() => void leave()} />}
+      {user?.guest ? null : <PrimaryButton testID="settings-sign-out" tone="secondary" label={t('profile.signOut')} icon="signOut" loading={leaving} disabled={deleting} onPress={confirmLeave} />}
       <View style={styles.dangerZone}>
-        <PrimaryButton testID="settings-delete-account" tone="danger" label={t('settings.delete')} icon="trash" loading={deleting} onPress={confirmDelete} />
+        <PrimaryButton testID="settings-delete-account" tone="danger" label={t('settings.delete')} icon="trash" loading={deleting} disabled={leaving} onPress={confirmDelete} />
         {deleteError ? <Text accessibilityRole="alert" style={[styles.deleteError, { color: theme.colors.error }]}>{deleteError}</Text> : null}
       </View>
     </Screen>

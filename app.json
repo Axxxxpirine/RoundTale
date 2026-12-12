@@ -3,15 +3,15 @@
     "name": "RoundTale",
     "slug": "magic-scorebook",
     "scheme": "magicscorebook",
-    "version": "1.0.3",
+    "version": "1.1.0",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "supportsTablet": false,
+      "supportsTablet": true,
       "bundleIdentifier": "ch.joey.roundtale",
       "appleTeamId": "5FM4XV9BSQ",
-      "buildNumber": "13",
+      "buildNumber": "14",
       "googleServicesFile": "./GoogleService-Info.plist",
       "usesAppleSignIn": true,
       "entitlements": {
@@ -40,6 +40,14 @@
     },
     "plugins": [
       "expo-router",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#0C1010",
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 220
+        }
+      ],
       "expo-apple-authentication",
       "expo-localization",
       [

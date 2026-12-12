@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 
 import { formatDuration, calculateStats } from '@/domain/gameMath';
 import { getCommanderDisplayName } from '@/domain/commanders';
+import { usePageLayout } from '@/components/ui/layout';
 import { Screen } from '@/components/ui/Screen';
 import { SectionHeader } from '@/components/ui/SectionHeader';
 import { AppIcon } from '@/components/ui/AppIcon';
@@ -16,6 +17,7 @@ import { initialOf } from '@/domain/initial';
 export default function ProfileScreen() {
   const { t, i18n } = useTranslation();
   const theme = useTheme();
+  const { twoColumns } = usePageLayout();
   const { fontScale } = useWindowDimensions();
   const largeText = fontScale >= 1.35;
   const user = useAppStore((state) => state.user);
@@ -25,42 +27,47 @@ export default function ProfileScreen() {
   const formatEntries = useMemo(() => Object.entries(stats.formats).sort((a, b) => b[1] - a[1]), [stats]);
 
   return (
-    <Screen>
+    <Screen size={twoColumns ? 'dashboard' : 'reading'}>
       <View style={[styles.profileHeader, largeText && styles.profileHeaderLarge]}>
         <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.avatar, { backgroundColor: theme.colors.atlas, borderColor: theme.colors.line }]}><Text maxFontSizeMultiplier={1.15} style={[styles.avatarText, { color: theme.colors.teal }]}>{initialOf(user?.displayName ?? '')}</Text></View>
         <View accessible accessibilityLabel={`${user?.displayName ?? ''}, @${user?.handle ?? ''}`} style={styles.identity}><Text accessibilityRole="header" maxFontSizeMultiplier={1.5} numberOfLines={2} style={[styles.name, { color: theme.colors.text, fontFamily: theme.typography.display }]}>{user?.displayName}</Text><Text maxFontSizeMultiplier={1.5} numberOfLines={2} style={[styles.handle, { color: theme.colors.textMuted }]}>@{user?.handle}</Text></View>
         <Pressable testID="profile-settings" accessibilityRole="button" accessibilityLabel={t('profile.settings')} onPress={() => router.push('/settings')} style={styles.settingsButton}><AppIcon name="settings" size={24} color={theme.colors.text} /></Pressable>
       </View>
 
-      <View style={[styles.metrics, largeText && styles.metricsLarge, { borderColor: theme.colors.line }]}>
-        <Metric value={String(stats.gamesPlayed)} label={t('profile.games')} largeText={largeText} />
-        <Metric value={String(stats.wins)} label={t('profile.wins')} largeText={largeText} />
-        <Metric value={`${Math.round(stats.winRate * 100)}%`} label={t('profile.winRate')} largeText={largeText} />
-      </View>
-      <View accessible accessibilityLabel={`${t('profile.playTime')}: ${formatDuration(stats.totalDurationMs)}`} style={[styles.playTime, largeText && styles.playTimeLarge, { backgroundColor: theme.colors.atlas }]}>
-        <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.playTimeIcon}><AppIcon name="time" size={24} color={theme.colors.teal} /></View>
-        <View style={styles.playTimeCopy}><Text maxFontSizeMultiplier={1.4} numberOfLines={2} style={[styles.playTimeValue, { color: theme.colors.text }]}>{formatDuration(stats.totalDurationMs)}</Text><Text maxFontSizeMultiplier={1.5} numberOfLines={2} style={[styles.playTimeLabel, { color: theme.colors.textMuted }]}>{t('profile.playTime')}</Text></View>
-      </View>
+      <View style={twoColumns && styles.columns}>
+        <View style={twoColumns && styles.column}>
+          <View style={[styles.metrics, largeText && styles.metricsLarge, { borderColor: theme.colors.line }]}>
+            <Metric value={String(stats.gamesPlayed)} label={t('profile.games')} largeText={largeText} />
+            <Metric value={String(stats.wins)} label={t('profile.wins')} largeText={largeText} />
+            <Metric value={`${Math.round(stats.winRate * 100)}%`} label={t('profile.winRate')} largeText={largeText} />
+          </View>
+          <View accessible accessibilityLabel={`${t('profile.playTime')}: ${formatDuration(stats.totalDurationMs)}`} style={[styles.playTime, largeText && styles.playTimeLarge, { backgroundColor: theme.colors.atlas }]}>
+            <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.playTimeIcon}><AppIcon name="time" size={24} color={theme.colors.teal} /></View>
+            <View style={styles.playTimeCopy}><Text maxFontSizeMultiplier={1.4} numberOfLines={2} style={[styles.playTimeValue, { color: theme.colors.text }]}>{formatDuration(stats.totalDurationMs)}</Text><Text maxFontSizeMultiplier={1.5} numberOfLines={2} style={[styles.playTimeLabel, { color: theme.colors.textMuted }]}>{t('profile.playTime')}</Text></View>
+          </View>
 
-      <SectionHeader title={t('profile.favoriteCommander')} />
-      <View accessible accessibilityLabel={stats.favoriteCommander ? `${t('profile.favoriteCommander')}: ${getCommanderDisplayName(stats.favoriteCommander, i18n.language)}` : t('profile.noCommander')} style={[styles.favoriteCard, { backgroundColor: theme.colors.surface }]}>
-        {stats.favoriteCommander ? <CommanderThumbnail commander={stats.favoriteCommander} width={44} /> : <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.favoritePlaceholder, { backgroundColor: theme.colors.atlas }]}><AppIcon name="archive" size={22} color={theme.colors.textMuted} /></View>}
-        <View style={styles.favoriteCopy}>
-          <Text maxFontSizeMultiplier={1.5} numberOfLines={3} style={[styles.favorite, { color: theme.colors.text }]}>{stats.favoriteCommander ? getCommanderDisplayName(stats.favoriteCommander, i18n.language) : t('profile.noCommander')}</Text>
-          <Text maxFontSizeMultiplier={1.5} numberOfLines={2} style={[styles.favoriteMeta, { color: theme.colors.textMuted }]}>{stats.favoriteFormat ? t(`formats.${stats.favoriteFormat}`) : '—'} · {t('profile.favoriteFormat')}</Text>
+          <SectionHeader title={t('profile.favoriteCommander')} />
+          <View style={[styles.favoriteCard, { backgroundColor: theme.colors.surface }]}>
+            {stats.favoriteCommander ? <CommanderThumbnail commander={stats.favoriteCommander} width={44} /> : <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.favoritePlaceholder, { backgroundColor: theme.colors.atlas }]}><AppIcon name="archive" size={22} color={theme.colors.textMuted} /></View>}
+            <View style={styles.favoriteCopy}>
+              <Text maxFontSizeMultiplier={1.5} numberOfLines={3} style={[styles.favorite, { color: theme.colors.text }]}>{stats.favoriteCommander ? getCommanderDisplayName(stats.favoriteCommander, i18n.language) : t('profile.noCommander')}</Text>
+              <Text maxFontSizeMultiplier={1.5} numberOfLines={2} style={[styles.favoriteMeta, { color: theme.colors.textMuted }]}>{stats.favoriteFormat ? t(`formats.${stats.favoriteFormat}`) : '—'} · {t('profile.favoriteFormat')}</Text>
+            </View>
+          </View>
+        </View>
+        <View style={twoColumns && styles.column}>
+          <SectionHeader title={t('profile.formats')} />
+          {formatEntries.map(([format, count]) => {
+            const ratio = stats.gamesPlayed === 0 ? 0 : count / stats.gamesPlayed;
+            return (
+              <View accessible accessibilityLabel={`${t(`formats.${format}`)}: ${count}`} key={format} style={styles.formatRow}>
+                <View style={styles.formatLabelRow}><Text maxFontSizeMultiplier={1.5} style={[styles.formatName, { color: theme.colors.text }]}>{t(`formats.${format}`)}</Text><Text maxFontSizeMultiplier={1.3} style={[styles.formatCount, { color: theme.colors.textMuted }]}>{count}</Text></View>
+                <View style={[styles.track, { backgroundColor: theme.colors.surface }]}><View style={[styles.fill, { width: `${ratio * 100}%`, backgroundColor: theme.colors.teal }]} /></View>
+              </View>
+            );
+          })}
         </View>
       </View>
-
-      <SectionHeader title={t('profile.formats')} />
-      {formatEntries.map(([format, count]) => {
-        const ratio = stats.gamesPlayed === 0 ? 0 : count / stats.gamesPlayed;
-        return (
-          <View accessible accessibilityLabel={`${t(`formats.${format}`)}: ${count}`} key={format} style={styles.formatRow}>
-            <View style={styles.formatLabelRow}><Text maxFontSizeMultiplier={1.5} style={[styles.formatName, { color: theme.colors.text }]}>{t(`formats.${format}`)}</Text><Text maxFontSizeMultiplier={1.3} style={[styles.formatCount, { color: theme.colors.textMuted }]}>{count}</Text></View>
-            <View style={[styles.track, { backgroundColor: theme.colors.surface }]}><View style={[styles.fill, { width: `${Math.max(5, ratio * 100)}%`, backgroundColor: theme.colors.teal }]} /></View>
-          </View>
-        );
-      })}
     </Screen>
   );
 }
@@ -71,6 +78,8 @@ function Metric({ value, label, largeText }: { value: string; label: string; lar
 }
 
 const styles = StyleSheet.create({
+  columns: { width: '100%', flexDirection: 'row', justifyContent: 'space-between' },
+  column: { width: '48%' },
   profileHeader: { minHeight: 112, flexDirection: 'row', alignItems: 'center', gap: 16, paddingTop: 16 },
   profileHeaderLarge: { minHeight: 136, alignItems: 'flex-start', paddingVertical: 16 },
   avatar: { width: 60, height: 60, borderRadius: 30, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },

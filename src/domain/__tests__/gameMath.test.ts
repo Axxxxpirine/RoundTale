@@ -1,4 +1,4 @@
-import { buildRatingAggregate, calculateStats, formatDuration, getElapsedMs, isGameResultValid } from '../gameMath';
+import { buildRatingAggregate, calculateStats, formatDuration, getElapsedMs, isGameResultValid, tableDisplayNames } from '../gameMath';
 import { normalizeGameTracker } from '../gameTracker';
 import type { CommanderRef, Game, GameParticipant } from '../types';
 
@@ -70,4 +70,13 @@ describe('results and statistics', () => {
     expect(stats.wins).toBe(0);
     expect(stats.totalDurationMs).toBe(90_000);
   });
+});
+
+test('players sharing a visible name have distinct seats even with different Unicode spellings', () => {
+  const names = tableDisplayNames([
+    { id: 'a', displayName: 'Joey' },
+    { id: 'b', displayName: 'Léa' },
+    { id: 'c', displayName: 'Léa' },
+  ]);
+  expect([...names.values()]).toEqual(['Joey', '2 · Léa', '3 · Léa']);
 });

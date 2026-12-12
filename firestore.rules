@@ -30,6 +30,12 @@ service cloud.firestore {
       return exists(/databases/$(database)/documents/users/$(uid)/friends/$(otherUid));
     }
 
+    function canContact(uid, otherUid) {
+      return !existsAfter(/databases/$(database)/documents/users/$(uid)/blocked/$(otherUid))
+        && !existsAfter(/databases/$(database)/documents/users/$(otherUid)/blocked/$(uid))
+        && !deleting(uid) && !deleting(otherUid);
+    }
+
     function gameBefore(gameId) {
       return get(/databases/$(database)/documents/games/$(gameId)).data;
     }
@@ -69,6 +75,20 @@ service cloud.firestore {
       allow list, update, delete: if false;
     }
 
+    // Past invitations, detached games and seats removed by an organizer are not in
+    // the membership query anymore. During permanent deletion, the account can
+    // locate only its own contributions via collection-group equality queries.
+    // These rules grant neither writes nor access to the parent game.
+    match /{path=**}/participants/{id} {
+      allow list: if signedIn() && resource.data.userId == me() && deleting(me());
+    }
+    match /{path=**}/ratings/{id} {
+      allow list: if signedIn() && resource.data.uid == me() && deleting(me());
+    }
+    match /{path=**}/revisions/{id} {
+      allow list: if signedIn() && resource.data.correctedByUid == me() && deleting(me());
+    }
+
     // ---------------------------------------------------------------- Profiles & handles
 
     // Profiles are readable by every signed-in player, so they carry public fields only:
@@ -84,12 +104,15 @@ service cloud.firestore {
     }
 
     match /profiles/{uid} {
-      allow get: if signedIn();
+      // Older installations had identity fields in public profiles. Only the
+      // owner can load those records until the client removes the old fields.
+      allow get: if owns(uid) || (signedIn() && resource != null
+        && !resource.data.keys().hasAny(['email', 'photoUrl']));
       allow list: if false;
-      allow create: if owns(uid)
+      allow create: if owns(uid) && !deleting(uid)
         && request.resource.data.keys().hasOnly(['uid', 'handle', 'displayName', 'locale', 'updatedAt'])
         && validProfile(request.resource.data);
-      allow update: if owns(uid)
+      allow update: if owns(uid) && !deleting(uid)
         && changedKeys().hasOnly(['handle', 'displayName', 'locale', 'updatedAt', 'email', 'photoUrl'])
         && !('email' in request.resource.data)
         && !('photoUrl' in request.resource.data)
@@ -148,7 +171,7 @@ service cloud.firestore {
         && request.resource.data.fromUid == me()
         && request.resource.data.toUid is string
         && request.resource.data.toUid != me()
-        && !deleting(me())
+        && canContact(me(), request.resource.data.toUid)
         && requestId == me() + '_' + request.resource.data.toUid
         && request.resource.data.status == 'pending'
         && request.resource.data.createdAt == request.time
@@ -166,7 +189,8 @@ service cloud.firestore {
           (resource.data.toUid == me()
             && resource.data.status == 'pending'
             && changedKeys().hasOnly(['status', 'updatedAt'])
-            && request.resource.data.status in ['accepted', 'declined'])
+            && (request.resource.data.status == 'declined'
+              || (request.resource.data.status == 'accepted' && canContact(me(), resource.data.fromUid))))
           // The sender asks again, at the earliest 30 days after a refusal.
           || (resource.data.fromUid == me()
             && resource.data.status == 'declined'
@@ -174,6 +198,7 @@ service cloud.firestore {
             && changedKeys().hasOnly(['status', 'createdAt', 'updatedAt'])
             && request.resource.data.status == 'pending'
             && request.resource.data.createdAt == request.time
+            && canContact(me(), resource.data.toUid)
             && !areFriends(me(), resource.data.toUid))
         );
       // A sender cannot delete a refusal to skip the 30-day wait.
@@ -188,6 +213,21 @@ service cloud.firestore {
     match /users/{uid} {
       allow read, write: if false;
 
+      match /blocked/{otherUid} {
+        allow read, delete: if owns(uid);
+        allow create: if owns(uid) && otherUid != uid && !deleting(uid) && !deleting(otherUid)
+          && request.resource.data.keys().hasOnly(['uid', 'displayName', 'createdAt'])
+          && request.resource.data.uid == otherUid
+          && request.resource.data.displayName is string
+          && request.resource.data.displayName.size() >= 1
+          && request.resource.data.displayName.size() <= 60
+          && request.resource.data.createdAt == request.time
+          // A friendship is proof of contact eligibility, checked once per seat.
+          // Revoking both mirrors here keeps seven invitations under the rule budget.
+          && !existsAfter(/databases/$(database)/documents/users/$(uid)/friends/$(otherUid))
+          && !existsAfter(/databases/$(database)/documents/users/$(otherUid)/friends/$(uid));
+      }
+
       // Friendship is mirrored on both accounts and only exists after an accepted request.
       match /friends/{friendUid} {
         allow read: if owns(uid);
@@ -196,6 +236,7 @@ service cloud.firestore {
           && request.resource.data.keys().hasOnly(['uid', 'since'])
           && request.resource.data.uid == friendUid
           && request.resource.data.since == request.time
+          && canContact(uid, friendUid)
           && acceptedRequestAfter(uid, friendUid);
         allow update: if false;
         // Either friend can end the friendship.
@@ -204,7 +245,7 @@ service cloud.firestore {
 
       match /guests/{guestId} {
         allow read, delete: if owns(uid);
-        allow create, update: if owns(uid)
+        allow create, update: if owns(uid) && !deleting(uid)
           && request.resource.data.keys().hasOnly(['id', 'displayName', 'createdAt', 'ownerId'])
           && request.resource.data.displayName is string
           && request.resource.data.displayName.size() >= 1
@@ -279,7 +320,7 @@ service cloud.firestore {
         && (!('oracleName' in commander) || shortString(commander.oracleName, 200))
         && (!('frenchName' in commander) || shortString(commander.frenchName, 200))
         && (commander.get('imageUri', null) == null
-          || (shortString(commander.imageUri, 500) && commander.imageUri.matches('^https://.*')));
+          || (shortString(commander.imageUri, 500) && commander.imageUri.matches('^https://cards[.]scryfall[.]io/[a-zA-Z0-9_./-]+([?][0-9]+)?$')));
     }
 
     function validCommanders(commanders) {
@@ -292,7 +333,9 @@ service cloud.firestore {
       return result is map
         && result.keys().hasOnly(['type', 'winnerParticipantId'])
         && result.type in ['winner', 'draw', 'noContest']
-        && (result.get('winnerParticipantId', null) == null || shortString(result.winnerParticipantId, 200));
+        && (result.type == 'winner'
+          ? shortString(result.winnerParticipantId, 200) && result.winnerParticipantId.size() > 0
+          : result.get('winnerParticipantId', null) == null);
     }
 
     function validTracker(tracker) {
@@ -308,7 +351,7 @@ service cloud.firestore {
     function validGame(data) {
       return data.keys().hasOnly(['organizerId', 'memberIds', 'format', 'customFormatName', 'status',
           'playedAt', 'startedAt', 'activeSegmentStartedAt', 'endedAt', 'accumulatedDurationMs',
-          'tracker', 'result', 'revision', 'ratingCount', 'ratingSum', 'lastCorrectionFields', 'updatedAt'])
+          'tracker', 'result', 'revision', 'privacyRevision', 'createdAt', 'ratingCount', 'ratingSum', 'lastCorrectionFields', 'updatedAt'])
         && data.organizerId is string
         && data.memberIds is list && data.memberIds.size() <= 8
         && data.status in ['draft', 'live', 'paused', 'completed', 'cancelled']
@@ -357,16 +400,20 @@ service cloud.firestore {
     // organizer, stays within the 8 seats, and only lists seated players.
     function organizerUpdate(gameId) {
       return resource.data.organizerId == me()
-        && !changedKeys().hasAny(['organizerId', 'ratingCount', 'ratingSum'])
+        && !changedKeys().hasAny(['organizerId', 'ratingCount', 'ratingSum', 'privacyRevision', 'createdAt'])
         && request.resource.data.memberIds is list
         && me() in request.resource.data.memberIds
         && request.resource.data.memberIds.size() <= 8
         // Checked only when the list changes: live tracker updates stay free of extra reads.
         && (!changedKeys().hasAny(['memberIds']) || seatedMembers(gameId, request.resource.data.memberIds))
-        // A correction bumps the revision by exactly one, and only on a completed game.
-        && (request.resource.data.get('revision', 1) == resource.data.get('revision', 1)
-          || (resource.data.status == 'completed'
-            && request.resource.data.get('revision', 1) == resource.data.get('revision', 1) + 1));
+        // A delayed offline write cannot reopen a closed game. Each correction
+        // must also create its corresponding history entry atomically.
+        && (resource.data.status != 'completed'
+          ? request.resource.data.revision == resource.data.revision
+          : request.resource.data.status == 'completed'
+            && ((changedKeys().hasOnly(['memberIds', 'updatedAt']) && deleting(me()))
+              || (request.resource.data.revision == resource.data.revision + 1
+                && existsAfter(/databases/$(database)/documents/games/$(gameId)/revisions/$(string(request.resource.data.revision))))));
     }
 
     // A player declines, detaches, or deletes their account: they leave memberIds.
@@ -391,6 +438,7 @@ service cloud.firestore {
     function handOver(gameId) {
       let successor = request.resource.data.organizerId;
       return resource.data.organizerId == me()
+        && deleting(me())
         && changedKeys().hasOnly(['organizerId', 'memberIds', 'updatedAt'])
         && successor is string
         && successor != me()
@@ -405,12 +453,16 @@ service cloud.firestore {
       allow list: if signedIn() && me() in resource.data.memberIds;
       allow create: if signedIn()
         && request.resource.data.organizerId == me()
+        && !deleting(me())
         && request.resource.data.memberIds is list
         && request.resource.data.memberIds.size() >= 1
         && request.resource.data.memberIds.size() <= 8
         && request.resource.data.memberIds[0] == me()
         && request.resource.data.status in ['draft', 'live', 'paused', 'completed']
         && request.resource.data.revision == 1
+        // 1.0.x writers omit createdAt. New writers cannot replay creation over an existing table.
+        && request.resource.data.get('createdAt', request.time) == request.time
+        && !('privacyRevision' in request.resource.data)
         && request.resource.data.ratingCount == 0
         && request.resource.data.ratingSum == 0
         && validGame(request.resource.data)
@@ -445,7 +497,7 @@ service cloud.firestore {
               && seat.kind == 'account'
               && seat.response == 'pending'
               && participantId == gameId + '-' + seat.userId
-              && areFriends(me(), seat.userId)));
+              && existsAfter(/databases/$(database)/documents/users/$(me())/friends/$(seat.userId))));
       }
 
       match /participants/{participantId} {
@@ -455,8 +507,25 @@ service cloud.firestore {
           && validNewSeat(participantId);
         allow delete: if isOrganizer(gameId);
         allow update: if signedIn() && (
-          // The organizer edits names, seats and commanders.
-          (isOrganizer(gameId)
+          // Check erasure first. A batch can span hundreds of detached games,
+          // and must not spend one rule document access per old game.
+          (resource.data.userId == me()
+            && request.resource.data.userId == null
+            && deleting(me())
+            && changedKeys().hasOnly(['userId', 'kind', 'displayName', 'response', 'anonymizedAt'])
+            && request.resource.data.kind == 'guest'
+            && request.resource.data.response == 'detached'
+            && request.resource.data.displayName == ''
+            && request.resource.data.anonymizedAt == request.time)
+          // The organizer edits names, seats and commanders. A stale edit can
+          // never restore a deleted player's name.
+          || (isOrganizer(gameId)
+            // 1.0.3 writes the localized placeholder back during an edit. The
+            // identity and erasure marker are immutable under changedKeys below.
+            && (!('anonymizedAt' in resource.data) || request.resource.data.displayName in [
+              '', 'Joueur supprimé', 'Deleted player', 'Gelöschter Spieler', 'Jugador eliminado',
+              'Giocatore eliminato', 'Jogador excluído', 'Jogador eliminado'
+            ])
             && changedKeys().hasOnly(['displayName', 'seat', 'commanders'])
             && request.resource.data.displayName is string && request.resource.data.displayName.size() <= 60
             && request.resource.data.seat is int && request.resource.data.seat >= 0 && request.resource.data.seat < 8
@@ -465,17 +534,9 @@ service cloud.firestore {
           || (resource.data.userId == me()
             && changedKeys().hasOnly(['response', 'respondedAt'])
             && request.resource.data.respondedAt == request.time
-            && ((resource.data.response == 'pending' && request.resource.data.response in ['accepted', 'declined'])
+            && ((resource.data.response == 'pending' && (request.resource.data.response == 'declined'
+                || (request.resource.data.response == 'accepted' && canContact(me(), gameBefore(gameId).organizerId))))
               || (resource.data.response == 'accepted' && request.resource.data.response == 'detached')))
-          // A deleted account leaves an anonymous seat behind.
-          || (resource.data.userId == me()
-            && deleting(me())
-            && changedKeys().hasOnly(['userId', 'kind', 'displayName', 'response', 'anonymizedAt'])
-            && request.resource.data.userId == null
-            && request.resource.data.kind == 'guest'
-            && request.resource.data.response == 'detached'
-            && request.resource.data.displayName == ''
-            && request.resource.data.anonymizedAt == request.time)
           // A departing organizer promotes their successor in the same batch as handOver().
           || (isOrganizer(gameId)
             && resource.data.response == 'accepted'
@@ -522,7 +583,7 @@ service cloud.firestore {
           && deleting(me())
           && changedKeys().hasOnly(['correctedByUid'])
           && request.resource.data.correctedByUid == null;
-        allow delete: if isOrganizer(gameId);
+        allow delete: if isOrganizer(gameId) && deleting(me());
       }
     }
 

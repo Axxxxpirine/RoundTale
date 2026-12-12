@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { Image, StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
-import { getCommanderDisplayName } from '@/domain/commanders';
+import { getCommanderDisplayName, safeCommanderImageUri } from '@/domain/commanders';
+import { initialOf } from '@/domain/initial';
 import type { CommanderRef } from '@/domain/types';
 import { useTheme } from '@/theme/useTheme';
 
@@ -14,7 +15,8 @@ export function CommanderThumbnail({ commander, width = 36 }: { commander: Comma
   useEffect(() => setFailed(false), [commander.imageUri]);
   const height = Math.round(width * 1.395);
 
-  if (!commander.imageUri || failed) {
+  const uri = safeCommanderImageUri(commander.imageUri);
+  if (!uri || failed) {
     return (
       <View
         accessibilityElementsHidden
@@ -22,7 +24,7 @@ export function CommanderThumbnail({ commander, width = 36 }: { commander: Comma
         style={[styles.fallback, { width, height, backgroundColor: theme.colors.atlas, borderColor: theme.colors.line }]}
       >
         <Text maxFontSizeMultiplier={1} style={[styles.initial, { color: theme.colors.textMuted }]}>
-          {getCommanderDisplayName(commander, i18n.language).trim()[0]?.toUpperCase() ?? 'C'}
+          {initialOf(getCommanderDisplayName(commander, i18n.language), 'C')}
         </Text>
       </View>
     );
@@ -34,7 +36,7 @@ export function CommanderThumbnail({ commander, width = 36 }: { commander: Comma
       importantForAccessibility="no-hide-descendants"
       onError={() => setFailed(true)}
       resizeMode="contain"
-      source={{ uri: commander.imageUri }}
+      source={{ uri }}
       style={[styles.image, { width, height, backgroundColor: theme.colors.atlas }]}
     />
   );

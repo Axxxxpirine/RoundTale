@@ -11,7 +11,7 @@ colors:
   dark-coral-pressed: "#FF8982"
   dark-success: "#58CC78"
   dark-line: "#34353B"
-  dark-line-strong: "#64666F"
+  dark-line-strong: "#70727B"
   dark-error: "#FF6961"
   dark-action-text: "#171719"
   light-background: "#F7F7F5"
@@ -19,11 +19,11 @@ colors:
   light-circuit-field: "#ECECE9"
   light-text: "#111214"
   light-text-muted: "#62636A"
-  light-coral: "#C63D35"
+  light-coral: "#C03932"
   light-coral-pressed: "#A42E28"
-  light-success: "#287B42"
+  light-success: "#27753F"
   light-line: "#DDDCD8"
-  light-line-strong: "#9B9B96"
+  light-line-strong: "#858580"
   light-error: "#B4231C"
   light-action-text: "#FFFFFF"
   contrast-dark-background: "#000000"
@@ -251,6 +251,10 @@ La mise à l’échelle native reste active avec des plafonds par contexte. À p
 Le produit est phone-first. `Screen` applique la zone sûre supérieure, un défilement natif, 20 unités de marge horizontale, 32 unités de respiration basse et 64 unités de réserve sous le contenu défilant. Le rythme partagé suit 4 / 8 / 12 / 16 / 24 / 32 / 48.
 
 La surface de partie occupe toute la largeur disponible. Son en-tête aligne le format et une pilule d’état de 32 ; le chrono utilise une zone centrée de 24 unités verticales ; un séparateur ouvre ensuite des rangées de joueurs de 58 minimum. À grande taille de texte, l’en-tête se replie en colonne et les rangées passent à 72 minimum.
+
+Sur iPad, la disposition suit la largeur utile de la fenêtre. En paysage, l’historique affiche le détail à côté de la liste dès 960 points disponibles pour le contenu. La barre latérale apparaît à partir de 1 180 points si la hauteur atteint 500 points et le facteur de texte reste inférieur à 1,35. Les commandes de fenêtre conservent leur marge haute. La table de jeu garde toute la largeur et chaque fiche peut pivoter indépendamment.
+
+La bannière publicitaire se place sous la navigation principale avec 12 points de séparation. Elle quitte l’écran pendant les changements de largeur, sur les petites fenêtres et pendant la partie. Les erreurs de synchronisation disposent d’une zone distincte au-dessus de la navigation.
 
 Les informations denses utilisent des rangées et des séparateurs fins, jamais une grille de cartes. Les rangées d’historique mesurent au moins 84, ou 104 avec grand texte. Les invitations empilent leurs deux actions sous 430 de largeur ou avec grand texte afin d’éviter toute césure dans les libellés.
 

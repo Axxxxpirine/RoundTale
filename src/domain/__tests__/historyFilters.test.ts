@@ -1,4 +1,4 @@
-import { countHistoryFilters, EMPTY_HISTORY_FILTERS, filterHistory } from '../historyFilters';
+import { countHistoryFilters, EMPTY_HISTORY_FILTERS, filterHistory, getHistoryPlayers } from '../historyFilters';
 import { normalizeGameTracker } from '../gameTracker';
 import type { Game } from '../types';
 
@@ -41,4 +41,26 @@ test('matches legacy print ids and new Oracle ids through the canonical name', (
 test('counts only non-default filters', () => {
   expect(countHistoryFilters(EMPTY_HISTORY_FILTERS)).toBe(0);
   expect(countHistoryFilters({ ...EMPTY_HISTORY_FILTERS, player: 'Léa', period: '90d' })).toBe(2);
+});
+
+test('won games require the same confirmation as personal statistics', () => {
+  const votes = { ...EMPTY_HISTORY_FILTERS, outcome: 'won' as const };
+  const pending = game('pending');
+  pending.participants[0]!.response = 'pending';
+  const live = game('live', { status: 'live' });
+  const won = game('completed');
+  expect(filterHistory([pending, live, won], votes, 'me')).toEqual([won]);
+  expect(filterHistory([won], votes, undefined)).toEqual([]);
+});
+
+test('the player filter separates accounts and guests with the same display name', () => {
+  const account = game('first');
+  const guest = game('second');
+  Object.assign(guest.participants[1]!, { userId: null, kind: 'guest' });
+  const choices = getHistoryPlayers([account, guest], [{ uid: 'lea', status: 'accepted', handle: 'lea77', photoUrl: null, displayName: 'Léa' }]);
+  expect(choices).toContainEqual({ value: 'account:lea', label: 'Léa · @lea77' });
+  expect(choices).toContainEqual({ value: 'guest:léa', label: 'Léa' });
+  for (const [player, result] of [['account:lea', account], ['guest:léa', guest]] as const) {
+    expect(filterHistory([account, guest], { ...EMPTY_HISTORY_FILTERS, player }, 'me')).toEqual([result]);
+  }
 });

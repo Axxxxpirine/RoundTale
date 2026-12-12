@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Keyboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Keyboard, Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
-import { getCommanderDisplayName, getCommanderLimit, normalizeCommanders } from '@/domain/commanders';
+import { canPairCommanders, getCommanderDisplayName, getCommanderLimit, needsBackgroundChooser, normalizeCommanders } from '@/domain/commanders';
 import type { CommanderRef, GameFormat } from '@/domain/types';
 import { baseLanguage } from '@/i18n/locales';
-import { searchCommanders } from '@/services/scryfall';
+import { cachedPairingRules, searchCommanders } from '@/services/scryfall';
 import { useTheme } from '@/theme/useTheme';
 import { AppIcon } from '@/components/ui/AppIcon';
 import { CommanderThumbnail } from './CommanderThumbnail';
@@ -20,6 +20,9 @@ export function CommanderPicker({ format, value, onChange }: CommanderPickerProp
   const { t, i18n } = useTranslation();
   const includeFrench = baseLanguage(i18n.language) === 'fr';
   const theme = useTheme();
+  const { fontScale } = useWindowDimensions();
+  const [resultsWidth, setResultsWidth] = useState(0);
+  const grid = resultsWidth >= 480 && fontScale < 1.3;
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<CommanderRef[]>([]);
   const [searching, setSearching] = useState(false);
@@ -33,20 +36,23 @@ export function CommanderPicker({ format, value, onChange }: CommanderPickerProp
   const commanderFormat = format === 'brawl' ? 'brawl' : 'commander';
 
   useEffect(() => {
-    if (visibleLimit === 0 || query.trim().length < 2) {
-      setResults([]);
-      setStale(false);
-      setCompleted(false);
-      return;
-    }
+    setResults([]);
+    setFailed(false);
+    setCompleted(false);
+    setStale(false);
+    setSearching(false);
+    if (visibleLimit === 0 || query.trim().length < 2) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
       setSearching(true);
-      setFailed(false);
-      setStale(false);
       void searchCommanders(query, commanderFormat, controller.signal, includeFrench)
-        .then((response) => { setResults(response.commanders); setStale(response.stale); setCompleted(true); })
-        .catch((error: unknown) => { if (error instanceof Error && error.name !== 'AbortError') setFailed(true); })
+        .then((response) => {
+          if (controller.signal.aborted) return;
+          setResults(response.commanders);
+          setStale(response.stale);
+          setCompleted(true);
+        })
+        .catch(() => { if (!controller.signal.aborted) setFailed(true); })
         // An aborted search must not hide the spinner of the one that replaced it.
         .finally(() => { if (!controller.signal.aborted) setSearching(false); });
     }, 450);
@@ -67,20 +73,38 @@ export function CommanderPicker({ format, value, onChange }: CommanderPickerProp
 
   if (formatLimit === 0) return null;
 
+  const primary = value[0];
+  const rules = primary ? cachedPairingRules(primary.id) : undefined;
+  const options = results.filter((card) => {
+    if (value.some(({ id }) => card.id === id)) return false;
+    if (format !== 'commander') return true;
+    const candidate = cachedPairingRules(card.id);
+    if (!primary) return !needsBackgroundChooser(candidate);
+    return !rules || !candidate || canPairCommanders(primary, card, rules, candidate);
+  });
+  const remove = (id: string) => {
+    const remaining = value.filter((item) => item.id !== id);
+    const [only] = remaining;
+    if (only && needsBackgroundChooser(cachedPairingRules(only.id))) onChange([]);
+    else onChange(remaining);
+    setSecondSlotEnabled(false);
+    setQuery('');
+  };
+
   return (
     <View>
       <Text maxFontSizeMultiplier={1.5} style={[styles.slotCount, { color: theme.colors.textMuted }]}>{t('newGame.commanderSlots', { count: value.length, limit: visibleLimit })}</Text>
       {value.map((commander) => {
         const displayName = getCommanderDisplayName(commander, i18n.language);
         return (
-          <Pressable key={commander.id} accessibilityRole="button" accessibilityLabel={t('newGame.removeCommander', { name: displayName })} onPress={() => onChange(value.filter((item) => item.id !== commander.id))} style={[styles.selected, { backgroundColor: theme.colors.atlas }]}>
+          <Pressable key={commander.id} accessibilityRole="button" accessibilityLabel={t('newGame.removeCommander', { name: displayName })} onPress={() => remove(commander.id)} style={[styles.selected, { backgroundColor: theme.colors.atlas }]}>
             <CommanderThumbnail commander={commander} width={32} />
             <Text maxFontSizeMultiplier={1.5} numberOfLines={2} style={[styles.name, { color: theme.colors.text }]}>{displayName}</Text>
             <AppIcon name="closeCircle" size={22} color={theme.colors.textMuted} />
           </Pressable>
         );
       })}
-      {format === 'commander' && value.length === 1 && !secondSlotEnabled ? (
+      {format === 'commander' && value.length === 1 && !secondSlotEnabled && rules?.length !== 0 ? (
         <Pressable testID="add-second-commander" accessibilityRole="button" accessibilityHint={t('newGame.secondCommanderHelp')} onPress={() => setSecondSlotEnabled(true)} style={[styles.secondSlotButton, { borderColor: theme.colors.line }]}>
           <AppIcon name="add" size={21} color={theme.colors.teal} />
           <Text maxFontSizeMultiplier={1.5} style={[styles.secondSlotText, { color: theme.colors.text }]}>{t('newGame.addSecondCommander')}</Text>
@@ -93,17 +117,19 @@ export function CommanderPicker({ format, value, onChange }: CommanderPickerProp
           {searching ? <ActivityIndicator style={styles.spinner} color={theme.colors.teal} /> : null}
           {failed ? <View style={styles.feedback}><Text accessibilityRole="alert" style={[styles.feedbackText, { color: theme.colors.error }]}>{t('newGame.commanderSearchError')}</Text><Pressable accessibilityRole="button" onPress={() => setAttempt((current) => current + 1)} style={styles.retry}><Text style={[styles.retryText, { color: theme.colors.teal }]}>{t('common.retry')}</Text></Pressable></View> : null}
           {stale ? <Text accessibilityLiveRegion="polite" style={[styles.feedbackText, { color: theme.colors.textMuted }]}>{t('newGame.commanderOfflineCache')}</Text> : null}
-          {completed && !searching && !failed && results.length === 0 ? <Text accessibilityLiveRegion="polite" style={[styles.feedbackText, { color: theme.colors.textMuted }]}>{t('newGame.commanderNoResults')}</Text> : null}
-          {results.filter((item) => !value.some((selected) => selected.id === item.id)).slice(0, 5).map((item) => {
-            const displayName = getCommanderDisplayName(item, i18n.language);
-            return (
-              <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={t('newGame.selectCommander', { name: displayName })} onPress={() => { Keyboard.dismiss(); onChange(normalizeCommanders(format, [...value, item])); setQuery(''); setResults([]); }} style={[styles.result, { borderColor: theme.colors.line }]}>
-                <CommanderThumbnail commander={item} width={36} />
-                <Text maxFontSizeMultiplier={1.5} numberOfLines={2} style={[styles.name, { color: theme.colors.text }]}>{displayName}</Text>
-                <AppIcon name="add" size={22} color={theme.colors.teal} />
-              </Pressable>
-            );
-          })}
+          {completed && !searching && !failed && options.length === 0 ? <Text accessibilityLiveRegion="polite" style={[styles.feedbackText, { color: theme.colors.textMuted }]}>{t('newGame.commanderNoResults')}</Text> : null}
+          <View onLayout={({ nativeEvent }) => setResultsWidth(nativeEvent.layout.width)} style={grid && styles.grid}>
+            {options.map((item) => {
+              const displayName = getCommanderDisplayName(item, i18n.language);
+              return (
+                <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={t('newGame.selectCommander', { name: displayName })} onPress={() => { Keyboard.dismiss(); onChange(normalizeCommanders(format, [...value, item])); setQuery(''); setResults([]); }} style={[styles.result, grid && styles.gridResult, { borderColor: theme.colors.line }]}>
+                  <CommanderThumbnail commander={item} width={grid ? 44 : 36} />
+                  <Text maxFontSizeMultiplier={1.5} numberOfLines={grid ? 3 : 2} style={[styles.name, { color: theme.colors.text }]}>{displayName}</Text>
+                  <AppIcon name="add" size={22} color={theme.colors.teal} />
+                </Pressable>
+              );
+            })}
+          </View>
         </View>
       ) : null}
     </View>
@@ -120,6 +146,8 @@ const styles = StyleSheet.create({
   feedbackText: { marginTop: 8, fontSize: 13, lineHeight: 18 },
   retry: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center' },
   retryText: { fontSize: 14, fontWeight: '700' },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' },
+  gridResult: { width: '48%' },
   result: { minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth },
   secondSlotButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderWidth: 1, borderRadius: 12, paddingHorizontal: 14, marginTop: 4 },
   secondSlotText: { flexShrink: 1, fontSize: 15, lineHeight: 20, fontWeight: '700', textAlign: 'center' },

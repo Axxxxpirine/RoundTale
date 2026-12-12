@@ -6,6 +6,10 @@ import {
   getCommanderSourceId,
   getPlayerThresholds,
   getStartingLife,
+  parseLifeInput,
+  setDayNight,
+  setLife,
+  resetGameTracker,
   normalizeGameTracker,
   setTableMarker,
   toggleCityBlessing,
@@ -75,4 +79,58 @@ describe('game tracker rules', () => {
     expect(changed.players.me?.life).toBe(-5);
     expect(getPlayerThresholds(changed, 'me').life).toBe(true);
   });
+});
+
+test('Brawl uses 25 life in a duel and 30 in multiplayer, including reset', () => {
+  const source = game();
+  const table = { ...source, format: 'brawl' as const, participants: [...source.participants, { ...source.participants[1]!, id: 'third' }] };
+  expect(getStartingLife('brawl', 2)).toBe(25);
+  expect(getStartingLife('brawl', 8)).toBe(30);
+  const tracker = resetGameTracker(table);
+  expect(tracker.startingLife).toBe(30);
+  expect(tracker.players.third?.life).toBe(30);
+  expect(normalizeGameTracker({ ...table, tracker: { ...tracker, startingLife: 25 } }).startingLife).toBe(25);
+});
+
+test('different partner sources never add up to the 21 combat damage threshold', () => {
+  const a = getCommanderSourceId('them', 'first');
+  const b = getCommanderSourceId('them', 'second');
+  const one = adjustCommanderDamage(game().tracker, 'me', a, 11);
+  const two = adjustCommanderDamage(one, 'me', b, 10);
+  expect(getPlayerThresholds(two, 'me').commanderDamage).toBe(false);
+  expect(getPlayerThresholds(adjustCommanderDamage(two, 'me', a, 10), 'me').commanderDamage).toBe(true);
+});
+
+test('commander combat damage can be recorded without changing life, including undo', () => {
+  const tracker = game().tracker;
+  const changed = adjustCommanderDamage(tracker, 'me', 'them', 7, false);
+  expect(changed.players.me?.commanderDamage.them).toBe(7);
+  expect(changed.players.me?.life).toBe(40);
+  expect(undoTrackerAction(changed)).toEqual(tracker);
+  const capped = setLife(tracker, 'me', -999);
+  expect(undoTrackerAction(adjustCommanderDamage(capped, 'me', 'them', 2))).toEqual(capped);
+});
+
+test('undo understands damage history written before lifeDelta was introduced', () => {
+  const original = game().tracker;
+  const changed = adjustCommanderDamage(original, 'me', 'them', 12);
+  const entry = changed.history[0]!;
+  if (entry.kind === 'commanderDamage') delete entry.lifeDelta;
+  expect(undoTrackerAction(changed)).toEqual(original);
+});
+
+test('re-selecting a table designation does not clear it, undo can restore the initial state', () => {
+  const original = game().tracker;
+  const day = setDayNight(original, 'day');
+  expect(setDayNight(day, 'day')).toBe(day);
+  expect(undoTrackerAction(day)).toEqual(original);
+  const held = setTableMarker(original, 'initiative', 'them');
+  expect(setTableMarker(held, 'initiative', 'them')).toBe(held);
+});
+
+test('life input rejects invalid numbers instead of silently clamping or rounding them', () => {
+  for (const invalid of ['', '  ', '3.5', '2,5', '1e3', '0x10', '10000', '-1000']) expect(parseLifeInput(invalid)).toBeNull();
+  expect(parseLifeInput(' −999 ')).toBe(-999);
+  expect(parseLifeInput('0')).toBe(0);
+  expect(parseLifeInput('9999')).toBe(9999);
 });

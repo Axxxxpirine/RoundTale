@@ -70,3 +70,6 @@ firebase-export/
 docs/superpowers/
 release/
 .superpowers/
+
+# Independent local video production
+/video/

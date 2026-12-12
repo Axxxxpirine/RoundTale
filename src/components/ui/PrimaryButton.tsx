@@ -29,7 +29,7 @@ export function PrimaryButton({ label, icon, loading = false, tone = 'primary', 
         compact && styles.buttonCompact,
         {
           backgroundColor: resolvedBackground,
-          borderColor: disabled || tone === 'secondary' ? theme.colors.line : resolvedBackground,
+          borderColor: disabled ? theme.colors.line : tone === 'secondary' ? theme.colors.lineStrong : resolvedBackground,
           opacity: state.pressed ? 0.82 : 1,
         },
         typeof style === 'function' ? style(state) : style,
@@ -46,7 +46,7 @@ export function PrimaryButton({ label, icon, loading = false, tone = 'primary', 
           adjustsFontSizeToFit={compact}
           maxFontSizeMultiplier={1.4}
           minimumFontScale={compact ? 0.75 : undefined}
-          numberOfLines={compact ? 1 : 2}
+          numberOfLines={compact ? 1 : undefined}
           style={[styles.label, { color: foreground, fontFamily: theme.typography.body }]}
         >
           {label}

@@ -70,7 +70,7 @@ export type GameTrackerHistoryEntry =
   | { id: string; kind: 'life'; participantId: string; delta: number; at: number }
   | { id: string; kind: 'counter'; participantId: string; counter: PlayerCounterKind; delta: number; at: number }
   | { id: string; kind: 'commanderTax'; participantId: string; sourceId: string; delta: number; at: number }
-  | { id: string; kind: 'commanderDamage'; participantId: string; sourceId: string; delta: number; at: number }
+  | { id: string; kind: 'commanderDamage'; participantId: string; sourceId: string; delta: number; lifeDelta?: number; at: number }
   | { id: string; kind: 'marker'; marker: TableMarkerKind; previousOwnerId: string | null; nextOwnerId: string | null; at: number }
   | { id: string; kind: 'cityBlessing'; participantId: string; previousActive: boolean; at: number }
   | { id: string; kind: 'dayNight'; previousState: DayNightState; nextState: DayNightState; at: number };
@@ -173,6 +173,8 @@ export interface CreateGameInput {
   friendIds: string[];
   guestNames: string[];
   commanders: CommanderRef[];
+  /** Seat zero is the organizer, followed by the selected friends and then guests. */
+  commandersBySeat?: Record<number, CommanderRef[]>;
   captureMode: 'live' | 'past';
   manualDurationMs: number;
   manualPlayedAt: number;

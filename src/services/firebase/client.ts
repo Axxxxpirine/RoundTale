@@ -10,6 +10,8 @@ import { Platform } from 'react-native';
 
 import type { CommanderRef, Friend, Game, GameCorrection, GameCorrectionField, GameParticipant, GuestPlayer, Notification, UserProfile } from '@/domain/types';
 import { normalizeGameTracker } from '@/domain/gameTracker';
+import { safeCommanderImageUri } from '@/domain/commanders';
+import { reportError } from '@/services/errorReporting';
 import i18n from '@/i18n';
 import { isAppLocale, type AppLocale } from '@/i18n/locales';
 
@@ -57,7 +59,9 @@ function startAppCheck(): Promise<void> {
 const FRIEND_REQUEST_COOLDOWN_MS = 30 * 24 * 60 * 60 * 1000;
 const BATCH_LIMIT = 400;
 
-export type FirebaseIdentity = Pick<UserProfile, 'uid' | 'email' | 'displayName' | 'photoUrl' | 'guest'>;
+export type FirebaseIdentity = Pick<UserProfile, 'uid' | 'email' | 'displayName' | 'photoUrl' | 'guest'> & {
+  verificationSent?: boolean;
+};
 
 /** Thrown when the person dismisses the Apple or Google sheet; the UI stays silent. */
 export class AuthCancelledError extends Error {
@@ -101,6 +105,18 @@ function requireUser(auth: ReturnType<typeof authModule.getAuth>) {
   return user;
 }
 
+export async function getAuthenticatedFirestore(uid: string) {
+  requireFirebase();
+  const { auth, firestore } = await modules();
+  if (requireUser(auth).uid !== uid) throw codedError('unauthenticated', 'The active account changed.');
+  return firestore;
+}
+
+export async function isDeletionPending(uid: string): Promise<boolean> {
+  const firestore = await getAuthenticatedFirestore(uid);
+  return (await firestoreModule.getDocFromServer(firestoreModule.doc(firestore, 'deletedAccounts', uid))).exists();
+}
+
 function identityFromUser(user: { uid: string; email: string | null; displayName: string | null; photoURL: string | null; isAnonymous?: boolean }): FirebaseIdentity {
   return {
     uid: user.uid,
@@ -129,6 +145,7 @@ export async function linkGuestAccount(method: LinkMethod): Promise<FirebaseIden
   requireFirebase();
   const { authModule, auth } = await modules();
   const user = requireUser(auth);
+  if (!user.isAnonymous) throw codedError('auth/provider-already-linked', 'Only a guest can link a sign-in method.');
   if (method.provider === 'apple') {
     const authorization = await appleAuthorization();
     const credential = await authModule.linkWithCredential(user, authorization.credential);
@@ -139,8 +156,13 @@ export async function linkGuestAccount(method: LinkMethod): Promise<FirebaseIden
     return identityFromUser(credential.user);
   }
   const credential = await authModule.linkWithCredential(user, authModule.EmailAuthProvider.credential(method.email.trim(), method.password));
-  await authModule.sendEmailVerification(credential.user).catch(() => undefined);
-  return identityFromUser(credential.user);
+  return verifyNewEmail(credential.user);
+}
+
+// An unavailable mail service does not undo a successful registration or link.
+async function verifyNewEmail(user: Parameters<typeof authModule.sendEmailVerification>[0]): Promise<FirebaseIdentity> {
+  const verificationSent = await authModule.sendEmailVerification(user).then(() => true, () => false);
+  return { ...identityFromUser(user), verificationSent };
 }
 
 export async function signInEmail(email: string, password: string): Promise<FirebaseIdentity> {
@@ -154,8 +176,7 @@ export async function registerEmail(email: string, password: string): Promise<Fi
   requireFirebase();
   const { authModule, auth } = await modules();
   const credential = await authModule.createUserWithEmailAndPassword(auth, email.trim(), password);
-  await authModule.sendEmailVerification(credential.user);
-  return identityFromUser(credential.user);
+  return verifyNewEmail(credential.user);
 }
 
 export async function sendReset(email: string): Promise<void> {
@@ -237,18 +258,31 @@ function appleFullName(fullName: AppleAuthentication.AppleAuthenticationFullName
   return formatted || fullName.nickname?.trim() || null;
 }
 
+function removeLegacyIdentityFields() {
+  return { email: firestoreModule.deleteField(), photoUrl: firestoreModule.deleteField() };
+}
+
+// A restored Firebase session does not go through the sign-in screen. Check the
+// irreversible deletion marker before attempting any profile migration.
+export async function checkRestoredAccount(uid: string): Promise<'deleting' | 'active'> {
+  if (await isDeletionPending(uid)) return 'deleting';
+  const firestore = await getAuthenticatedFirestore(uid);
+  const ref = firestoreModule.doc(firestore, 'profiles', uid);
+  const profile = (await firestoreModule.getDocFromServer(ref)).data();
+  if (profile && ('email' in profile || 'photoUrl' in profile)) {
+    await firestoreModule.updateDoc(ref, removeLegacyIdentityFields());
+  }
+  return 'active';
+}
+
 export async function loadProfile(identity: FirebaseIdentity, locale: AppLocale): Promise<UserProfile | null> {
-  requireFirebase();
-  const { firestoreModule, firestore } = await modules();
+  const firestore = await getAuthenticatedFirestore(identity.uid);
   const snapshot = await firestoreModule.getDoc(firestoreModule.doc(firestore, 'profiles', identity.uid));
   if (!snapshot.exists()) return null;
   const profile = snapshot.data() as Partial<UserProfile>;
   if ('email' in profile || 'photoUrl' in profile) {
     // Profiles are public to signed-in players: remove identity fields written by older builds.
-    await firestoreModule.updateDoc(snapshot.ref, {
-      email: firestoreModule.deleteField(),
-      photoUrl: firestoreModule.deleteField(),
-    }).catch(() => undefined);
+    await firestoreModule.updateDoc(snapshot.ref, removeLegacyIdentityFields());
   }
   return {
     ...identity,
@@ -261,9 +295,9 @@ export async function loadProfile(identity: FirebaseIdentity, locale: AppLocale)
 
 /** Keeps the language chosen in Settings on the public profile, for every device. */
 export async function saveProfileLocaleRemote(uid: string, locale: AppLocale): Promise<void> {
-  requireFirebase();
-  const { firestoreModule, firestore } = await modules();
+  const firestore = await getAuthenticatedFirestore(uid);
   await firestoreModule.updateDoc(firestoreModule.doc(firestore, 'profiles', uid), {
+    ...removeLegacyIdentityFields(),
     locale,
     updatedAt: firestoreModule.serverTimestamp(),
   });
@@ -462,7 +496,7 @@ function commanderSnapshot(value: unknown): CommanderRef | null {
     name: candidate.name,
     ...(typeof candidate.oracleName === 'string' && candidate.oracleName.trim() ? { oracleName: candidate.oracleName } : {}),
     ...(typeof candidate.frenchName === 'string' && candidate.frenchName.trim() ? { frenchName: candidate.frenchName } : {}),
-    imageUri: typeof candidate.imageUri === 'string' && candidate.imageUri.startsWith('https://') ? candidate.imageUri : null,
+    imageUri: safeCommanderImageUri(candidate.imageUri),
   };
 }
 
@@ -473,7 +507,7 @@ function participantSnapshot(id: string, value: unknown): GameParticipant {
   return {
     id,
     kind: candidate.kind === 'guest' ? 'guest' : 'account',
-    displayName: anonymized ? i18n.t('participants.deletedPlayer') : typeof candidate.displayName === 'string' ? candidate.displayName : '',
+    displayName: anonymized ? i18n.t('participants.deletedPlayer') : typeof candidate.displayName === 'string' && candidate.displayName !== candidate.userId ? candidate.displayName : i18n.t('games.player'),
     userId: typeof candidate.userId === 'string' ? candidate.userId : null,
     response: candidate.response ?? 'pending',
     seat: typeof candidate.seat === 'number' ? candidate.seat : 0,
@@ -563,13 +597,13 @@ function addCorrectionWrites(batch: WriteBatch, firestore: Firestore, game: Game
 }
 
 export async function createRemoteGame(game: Game): Promise<void> {
-  requireFirebase();
-  const { firestore } = await modules();
+  const firestore = await getAuthenticatedFirestore(game.organizerId);
   const gameRef = firestoreModule.doc(firestore, 'games', game.id);
   const memberIds = memberIdsFor(game);
   const batch = firestoreModule.writeBatch(firestore);
   batch.set(gameRef, {
     ...gameDocument(game),
+    createdAt: firestoreModule.serverTimestamp(),
     organizerId: game.organizerId,
     memberIds,
     ratingCount: 0,
@@ -582,13 +616,22 @@ export async function createRemoteGame(game: Game): Promise<void> {
   await batch.commit();
 }
 
+/** A delayed counter tap must never restore a stale status, timer or result. */
+export async function updateRemoteTracker(game: Game): Promise<void> {
+  if (game.status !== 'live' && game.status !== 'paused') return;
+  const firestore = await getAuthenticatedFirestore(game.organizerId);
+  await firestoreModule.updateDoc(firestoreModule.doc(firestore, 'games', game.id), {
+    tracker: game.tracker,
+    updatedAt: game.updatedAt,
+  });
+}
+
 /**
- * Live state, pause/resume and results. `correctedFields` is set when a completed
+ * Pause/resume and results. `correctedFields` is set when a completed
  * game's result changes, which bumps its revision.
  */
 export async function updateRemoteGame(game: Game, correctedFields?: GameCorrectionField[]): Promise<void> {
-  requireFirebase();
-  const { firestore } = await modules();
+  const firestore = await getAuthenticatedFirestore(game.organizerId);
   const batch = firestoreModule.writeBatch(firestore);
   batch.update(firestoreModule.doc(firestore, 'games', game.id), {
     status: game.status,
@@ -607,8 +650,7 @@ export async function updateRemoteGame(game: Game, correctedFields?: GameCorrect
 }
 
 export async function replaceRemoteGame(previous: Game, game: Game): Promise<void> {
-  requireFirebase();
-  const { firestore } = await modules();
+  const firestore = await getAuthenticatedFirestore(game.organizerId);
   const gameRef = firestoreModule.doc(firestore, 'games', game.id);
   const memberIds = memberIdsFor(game);
   const fields = game.corrections?.[0]?.fields ?? [];
@@ -623,7 +665,10 @@ export async function replaceRemoteGame(previous: Game, game: Game): Promise<voi
     const participantRef = firestoreModule.doc(firestore, 'games', game.id, 'participants', participant.id);
     // Only the invitee answers an invitation: existing seats keep their account and response.
     if (previousIds.has(participant.id)) {
-      batch.update(participantRef, { displayName: participant.displayName, seat: participant.seat, commanders: participant.commanders });
+      // A localized "Deleted player" label belongs to the reader, never
+      // persist it or a stale pre-deletion name back into a redacted seat.
+      const redacted = participant.userId == null && participant.response === 'detached';
+      batch.update(participantRef, { ...(redacted ? {} : { displayName: participant.displayName }), seat: participant.seat, commanders: participant.commanders });
     } else {
       batch.set(participantRef, participant);
       if (participant.userId && participant.response === 'pending') addInviteNotice(batch, firestore, game, participant.userId);
@@ -641,6 +686,11 @@ export async function saveRemoteGuest(uid: string, guest: GuestPlayer): Promise<
   requireFirebase();
   const { firestoreModule, firestore } = await modules();
   await firestoreModule.setDoc(firestoreModule.doc(firestore, `users/${uid}/guests/${guest.id}`), { ...guest, ownerId: uid });
+}
+
+export async function deleteRemoteGuest(uid: string, guestId: string): Promise<void> {
+  const firestore = await getAuthenticatedFirestore(uid);
+  await firestoreModule.deleteDoc(firestoreModule.doc(firestore, 'users', uid, 'guests', guestId));
 }
 
 export async function markRemoteNotificationsRead(uid: string, notificationIds: string[]): Promise<void> {
@@ -692,8 +742,43 @@ function gameFromSnapshot(id: string, data: GameData, participants: GameParticip
   return { ...gameWithoutTracker, tracker: normalizeGameTracker({ ...gameWithoutTracker, tracker: data.tracker as Game['tracker'] }) };
 }
 
+/** Only a manual retry needs this read. Never replay a set over a queued creation. */
+export async function findRemoteCreation(local: Game): Promise<Game | null> {
+  const { id, organizerId: uid } = local;
+  const firestore = await getAuthenticatedFirestore(uid);
+  // A direct get of a missing document is denied by the membership rule.
+  // Bound the normal member query to one id, including both endpoints.
+  const lookup = firestoreModule.query(
+    firestoreModule.collection(firestore, 'games'),
+    firestoreModule.where('memberIds', 'array-contains', uid),
+    firestoreModule.orderBy(firestoreModule.documentId()),
+    firestoreModule.startAt(id),
+    firestoreModule.endAt(id),
+  );
+  let snapshot = await firestoreModule.getDocsFromServer(lookup);
+  if (snapshot.metadata.hasPendingWrites) {
+    await firestoreModule.waitForPendingWrites(firestore);
+    snapshot = await firestoreModule.getDocsFromServer(lookup);
+  }
+  if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) {
+    throw codedError('unavailable', 'Game creation has not been confirmed.');
+  }
+  const document = snapshot.docs[0];
+  return document ? gameFromSnapshot(id, document.data(), local.participants, uid, local.ratingsByUser[uid]) : null;
+}
+
 /** How long the list waits for a game's seats before showing the games that have them. */
 const SEAT_WAIT_MS = 3000;
+type SubscriptionError = (error: unknown) => void;
+
+function listenerFailed(name: string, onError?: SubscriptionError) {
+  return (error: unknown) => {
+    reportError(`sync ${name}`, error);
+    // A failed Firestore listener is terminal. The UI can now offer Retry
+    // without silently replacing a valid local copy with an empty list.
+    onError?.(error);
+  };
+}
 
 /**
  * Games the player can read. Seats of a game that can still change on their own (live,
@@ -702,7 +787,12 @@ const SEAT_WAIT_MS = 3000;
  * once and again only when one of those changes. This keeps the cold start and the daily
  * reads small on the Spark quota.
  */
-export async function subscribeRemoteGames(uid: string, onGames: (games: Game[]) => void): Promise<() => void> {
+export async function subscribeRemoteGames(
+  uid: string,
+  onGames: (games: Game[]) => void,
+  onError?: SubscriptionError,
+  onConfirmed?: (game: Pick<Game, 'id' | 'organizerId' | 'revision' | 'status' | 'updatedAt'>) => void,
+): Promise<() => void> {
   requireFirebase();
   const { firestore } = await modules();
   const gamesQuery = firestoreModule.query(
@@ -710,6 +800,11 @@ export async function subscribeRemoteGames(uid: string, onGames: (games: Game[])
     firestoreModule.where('memberIds', 'array-contains', uid),
   );
   const games = new Map<string, GameData>();
+  // Keep object identity and the normalized tracker until one of this game's
+  // inputs changes. Live counters should not rebuild every settled game.
+  const rendered = new Map<string, Game>();
+  const fail = listenerFailed('games', onError);
+  const retryCounts = new Map<string, number>();
   const seats = new Map<string, GameParticipant[]>();
   const seatListeners = new Map<string, () => void>();
   // The document fields a settled game's seats were last read for.
@@ -719,6 +814,7 @@ export async function subscribeRemoteGames(uid: string, onGames: (games: Game[])
   const timers = new Set<ReturnType<typeof setTimeout>>();
   let emitTimer: ReturnType<typeof setTimeout> | null = null;
   let waitingSince: number | null = null;
+  let wakeScheduled = false;
   let stopped = false;
 
   const later = (delayMs: number, run: () => void) => {
@@ -727,6 +823,17 @@ export async function subscribeRemoteGames(uid: string, onGames: (games: Game[])
       if (!stopped) run();
     }, delayMs);
     timers.add(timer);
+  };
+
+  const retrySeats = (gameId: string, error: unknown, retry: () => void) => {
+    if (stopped || !games.has(gameId)) return;
+    const count = retryCounts.get(gameId) ?? 0;
+    if (count >= 3) {
+      fail(error);
+      return;
+    }
+    retryCounts.set(gameId, count + 1);
+    later(1500 * (2 ** count), () => { if (games.has(gameId) && !seatListeners.has(gameId)) retry(); });
   };
 
   const emitNow = () => {
@@ -738,16 +845,26 @@ export async function subscribeRemoteGames(uid: string, onGames: (games: Game[])
       waitingSince ??= Date.now();
       const remaining = SEAT_WAIT_MS - (Date.now() - waitingSince);
       if (remaining > 0) {
-        later(remaining, scheduleEmit);
+        if (!wakeScheduled) {
+          wakeScheduled = true;
+          later(remaining, () => { wakeScheduled = false; scheduleEmit(); });
+        }
         return;
       }
     } else {
       waitingSince = null;
     }
-    const list = [...games.entries()]
-      // memberIds is written by the organizer: only games with a seat for this player count.
-      .filter(([gameId]) => seats.get(gameId)?.some((participant) => participant.userId === uid))
-      .map(([gameId, data]) => gameFromSnapshot(gameId, data, seats.get(gameId)!, uid, ownScores.get(gameId) ?? undefined));
+    const list: Game[] = [];
+    for (const [gameId, data] of games) {
+      let item = rendered.get(gameId);
+      if (!item) {
+        const participants = seats.get(gameId);
+        if (!participants?.some((participant) => participant.userId === uid)) continue;
+        item = gameFromSnapshot(gameId, data, participants, uid, ownScores.get(gameId) ?? undefined);
+        rendered.set(gameId, item);
+      }
+      list.push(item);
+    }
     onGames(list.sort((a, b) => b.playedAt - a.playedAt));
   };
 
@@ -757,11 +874,17 @@ export async function subscribeRemoteGames(uid: string, onGames: (games: Game[])
     emitTimer = setTimeout(emitNow, 16);
   }
 
-  const seatSignature = (data: GameData) => JSON.stringify([data.revision ?? 1, data.organizerId ?? null, data.memberIds ?? []]);
+  const seatSignature = (data: GameData) => JSON.stringify([
+    data.revision ?? 1, data.organizerId ?? null, data.memberIds ?? [], data.privacyRevision ?? 0,
+  ]);
   const isSettled = (gameId: string) => games.get(gameId)?.status === 'completed'
-    && !(seats.get(gameId) ?? []).some((participant) => participant.response === 'pending');
+    && seats.has(gameId)
+    && !(seats.get(gameId) ?? []).some((participant) => participant.response === 'pending'
+      || (participant.userId && (participant.response === 'declined' || participant.response === 'detached')));
 
   const storeSeats = (gameId: string, documents: Array<{ id: string; data: () => unknown }>) => {
+    rendered.delete(gameId);
+    retryCounts.delete(gameId);
     seats.set(gameId, documents
       .map((document) => participantSnapshot(document.id, document.data()))
       .sort((a, b) => a.seat - b.seat));
@@ -789,9 +912,9 @@ export async function subscribeRemoteGames(uid: string, onGames: (games: Game[])
       // A listener opened on a game that was just created offline is refused until the
       // server has the game; one on a game just left is refused for good. Retry while
       // the game is still listed, keeping its last known seats.
-      () => {
+      (error) => {
         seatListeners.delete(gameId);
-        later(1500, () => { if (games.has(gameId)) listenToSeats(gameId); });
+        retrySeats(gameId, error, () => listenToSeats(gameId));
       },
     ));
   };
@@ -814,10 +937,10 @@ export async function subscribeRemoteGames(uid: string, onGames: (games: Game[])
         if (latest && seatSignatures.get(gameId) !== seatSignature(latest)) readSeats(gameId);
       }
       scheduleEmit();
-    }).catch(() => {
+    }).catch((error) => {
       seatReads.delete(gameId);
       seatSignatures.delete(gameId);
-      later(1500, () => { if (games.has(gameId) && !seatListeners.has(gameId)) readSeats(gameId); });
+      retrySeats(gameId, error, () => readSeats(gameId));
     });
   };
 
@@ -825,19 +948,56 @@ export async function subscribeRemoteGames(uid: string, onGames: (games: Game[])
     ownScores.set(gameId, null);
     void firestoreModule.getDoc(firestoreModule.doc(firestore, 'games', gameId, 'ratings', uid)).then((rating) => {
       if (stopped || !rating.exists() || !games.has(gameId)) return;
+      rendered.delete(gameId);
       ownScores.set(gameId, Number(rating.data()?.score));
       scheduleEmit();
-    }).catch(() => ownScores.delete(gameId));
+    }).catch((error) => {
+      ownScores.delete(gameId);
+      if (!stopped && games.has(gameId)) fail(error);
+    });
   };
 
-  const unsubscribeGames = firestoreModule.onSnapshot(gamesQuery, (snapshot) => {
+  let needsServerConfirmation = true;
+  const unsubscribeGames = firestoreModule.onSnapshot(gamesQuery, { includeMetadataChanges: true }, (snapshot) => {
     if (!snapshot || stopped) return;
-    const current = new Set(snapshot.docs.map((gameSnapshot) => gameSnapshot.id));
-    for (const gameSnapshot of snapshot.docs) {
+    // A local write (or a cold, cached snapshot) must not clear a pending
+    // creation. Acknowledgments may change only metadata, with no new data.
+    if (snapshot.metadata.fromCache) needsServerConfirmation = true;
+    else if (onConfirmed) {
+      const documents = needsServerConfirmation
+        ? snapshot.docs
+        : snapshot.docChanges({ includeMetadataChanges: true }).filter(({ type }) => type !== 'removed').map(({ doc }) => doc);
+      for (const document of documents) {
+        if (document.metadata.hasPendingWrites || document.metadata.fromCache) continue;
+        const data = document.data();
+        onConfirmed({
+          id: document.id, organizerId: String(data.organizerId), revision: Number(data.revision),
+          status: data.status as Game['status'], updatedAt: timestampMillis(data.updatedAt, 0) ?? 0,
+        });
+      }
+      needsServerConfirmation = false;
+    }
+    const changes = snapshot.docChanges();
+    if (!changes.length && (!snapshot.empty || snapshot.metadata.fromCache)) return;
+    for (const { type, doc: gameSnapshot } of changes) {
       const gameId = gameSnapshot.id;
+      rendered.delete(gameId);
+      if (type === 'removed') {
+        games.delete(gameId);
+        seats.delete(gameId);
+        seatSignatures.delete(gameId);
+        ownScores.delete(gameId);
+        retryCounts.delete(gameId);
+        stopListening(gameId);
+        continue;
+      }
       const data = gameSnapshot.data() as GameData;
+      const previous = games.get(gameId);
       games.set(gameId, data);
-      if (data.status === 'completed' && !ownScores.has(gameId)) loadOwnScore(gameId);
+      if (data.status === 'completed' && Number(data.ratingCount) > 0
+        && (!ownScores.has(gameId) || (!ownScores.get(gameId) && previous?.ratingCount !== data.ratingCount))) {
+        loadOwnScore(gameId);
+      }
       if (seatListeners.has(gameId)) {
         // A game that just ended with every seat answered no longer needs its listener: no
         // seat change would come to close it, so it would stay open for the whole session.
@@ -851,16 +1011,8 @@ export async function subscribeRemoteGames(uid: string, onGames: (games: Game[])
       if (data.status !== 'completed') listenToSeats(gameId);
       else if (!seats.has(gameId) || seatSignatures.get(gameId) !== seatSignature(data)) readSeats(gameId);
     }
-    for (const gameId of [...games.keys()]) {
-      if (current.has(gameId)) continue;
-      games.delete(gameId);
-      seats.delete(gameId);
-      seatSignatures.delete(gameId);
-      ownScores.delete(gameId);
-      stopListening(gameId);
-    }
     scheduleEmit();
-  }, (error) => { if (__DEV__) console.warn('[Firebase] games listener failed', error); });
+  }, (error) => { if (!stopped) fail(error); });
 
   return () => {
     stopped = true;
@@ -873,7 +1025,7 @@ export async function subscribeRemoteGames(uid: string, onGames: (games: Game[])
   };
 }
 
-export async function subscribeRemoteGameCorrections(gameId: string, onCorrections: (corrections: GameCorrection[]) => void): Promise<() => void> {
+export async function subscribeRemoteGameCorrections(gameId: string, onCorrections: (corrections: GameCorrection[]) => void, onError?: SubscriptionError): Promise<() => void> {
   requireFirebase();
   const { firestoreModule, firestore } = await modules();
   const revisionsQuery = firestoreModule.query(
@@ -881,21 +1033,15 @@ export async function subscribeRemoteGameCorrections(gameId: string, onCorrectio
     firestoreModule.orderBy('revision', 'desc'),
   );
   return firestoreModule.onSnapshot(revisionsQuery, (snapshot) => {
-    // RNFirebase may deliver a null snapshot while surfacing a transient listener
-    // error (notably when the local emulator reconnects). Keep the detail screen
-    // alive and let the listener recover on its next emission.
+    // Keep the last usable data when a listener reports an error.
     if (!snapshot) return;
     onCorrections(snapshot.docs
       .map((document) => correctionSnapshot(document.id, document.data()))
       .filter((correction): correction is GameCorrection => correction !== null));
-  }, () => onCorrections([]));
+  }, listenerFailed('corrections', onError));
 }
 
-function listenerFailed(name: string) {
-  return (error: unknown) => { if (__DEV__) console.warn(`[Firebase] ${name} listener failed`, error); };
-}
-
-export async function subscribeRemoteGuests(uid: string, onGuests: (guests: GuestPlayer[]) => void): Promise<() => void> {
+export async function subscribeRemoteGuests(uid: string, onGuests: (guests: GuestPlayer[]) => void, onError?: SubscriptionError): Promise<() => void> {
   requireFirebase();
   const { firestoreModule, firestore } = await modules();
   return firestoreModule.onSnapshot(firestoreModule.collection(firestore, `users/${uid}/guests`), (snapshot) => {
@@ -905,12 +1051,12 @@ export async function subscribeRemoteGuests(uid: string, onGuests: (guests: Gues
       const data = document.data();
       return { id: document.id, displayName: String(data.displayName ?? ''), createdAt: timestampMillis(data.createdAt, Date.now()) ?? Date.now() };
     }));
-  }, listenerFailed('guests'));
+  }, listenerFailed('guests', onError));
 }
 
 const NOTIFICATION_KINDS: readonly Notification['kind'][] = ['friendRequest', 'gameInvite', 'ratingReminder', 'gameUpdated'];
 
-export async function subscribeRemoteNotifications(uid: string, locale: AppLocale, onNotifications: (notifications: Notification[]) => void): Promise<() => void> {
+export async function subscribeRemoteNotifications(uid: string, locale: AppLocale, onNotifications: (notifications: Notification[]) => void, onError?: SubscriptionError): Promise<() => void> {
   requireFirebase();
   const { firestoreModule, firestore } = await modules();
   // Notices carry only their kind (firestore.rules refuses a title or body): the text is the reader's.
@@ -930,13 +1076,13 @@ export async function subscribeRemoteNotifications(uid: string, locale: AppLocal
         targetId: typeof data.targetId === 'string' ? data.targetId : null,
       };
     }).sort((a, b) => b.createdAt - a.createdAt));
-  }, listenerFailed('notifications'));
+  }, listenerFailed('notifications', onError));
 }
 
 type PublicProfile = Pick<Friend, 'handle' | 'displayName' | 'photoUrl'>;
 const PROFILE_CACHE_MS = 10 * 60 * 1000;
 
-export async function subscribeRemoteFriends(uid: string, onFriends: (friends: Friend[]) => void): Promise<() => void> {
+export async function subscribeRemoteFriends(uid: string, onFriends: (friends: Friend[]) => void, onError?: SubscriptionError): Promise<() => void> {
   requireFirebase();
   const { firestoreModule, firestore } = await modules();
   const lists: Record<'accepted' | 'incoming' | 'outgoing', Friend[]> = { accepted: [], incoming: [], outgoing: [] };
@@ -956,16 +1102,18 @@ export async function subscribeRemoteFriends(uid: string, onFriends: (friends: F
     }));
   };
 
+  const unavailable = (): PublicProfile => ({ handle: '', displayName: i18n.t('games.player'), photoUrl: null });
   const profileFor = (friendUid: string): Promise<PublicProfile> => {
     const cached = profiles.get(friendUid);
     if (cached && Date.now() - cached.at < PROFILE_CACHE_MS) return cached.profile;
     const profile = firestoreModule.getDoc(firestoreModule.doc(firestore, 'profiles', friendUid)).then((snapshot) => {
       const data = snapshot.data();
-      return { handle: String(data?.handle ?? friendUid), displayName: String(data?.displayName ?? data?.handle ?? friendUid), photoUrl: typeof data?.photoUrl === 'string' ? data.photoUrl : null };
+      if (!data?.handle || !data.displayName || data.displayName === friendUid) return unavailable();
+      return { handle: String(data.handle), displayName: String(data.displayName), photoUrl: null };
     }).catch(() => {
       // One unreadable profile must not hide the whole list; it is read again next time.
       profiles.delete(friendUid);
-      return { handle: friendUid, displayName: friendUid, photoUrl: null };
+      return unavailable();
     });
     profiles.set(friendUid, { at: Date.now(), profile });
     return profile;
@@ -982,7 +1130,7 @@ export async function subscribeRemoteFriends(uid: string, onFriends: (friends: F
         lists[key] = friends;
         emit();
       });
-    }, listenerFailed(`friends (${key})`))
+    }, listenerFailed(`friends (${key})`, onError))
   );
 
   const unsubscribeAccepted = watch('accepted', firestoreModule.query(firestoreModule.collection(firestore, `users/${uid}/friends`)), async (document) => (
@@ -1039,6 +1187,8 @@ export async function verifyFirebaseSession(): Promise<void> {
   try {
     await authModule.reload(user);
   } catch (error) {
+    // A failed refresh for a previous session must not sign out the new one.
+    if (auth.currentUser?.uid !== user.uid) return;
     const code = (error as { code?: unknown })?.code;
     if (code === 'auth/user-not-found' || code === 'auth/user-disabled' || code === 'auth/user-token-expired' || code === 'auth/invalid-user-token') {
       await authModule.signOut(auth).catch(() => undefined);
@@ -1089,9 +1239,44 @@ async function commitInChunks(firestore: Firestore, writes: Array<(batch: WriteB
   }
 }
 
+function erasedSeat() {
+  return {
+    userId: null, kind: 'guest', displayName: '', response: 'detached',
+    anonymizedAt: firestoreModule.serverTimestamp(),
+  };
+}
+
+// The old clients removed the UID from memberIds on refusal or detachment.
+// Those seats, ratings and corrections may also outlive their game. Only the
+// deleting account can enumerate its own remaining records. The server must
+// confirm an empty result: an empty local cache is not evidence of erasure.
+async function eraseRemainingContributions(firestore: Firestore, uid: string): Promise<void> {
+  for (const [group, field] of [
+    ['participants', 'userId'], ['ratings', 'uid'], ['revisions', 'correctedByUid'],
+  ] as const) {
+    const ownRecords = firestoreModule.query(
+      firestoreModule.collectionGroup(firestore, group),
+      firestoreModule.where(field, '==', uid),
+      firestoreModule.limit(BATCH_LIMIT),
+    );
+    // Each commit removes its page from the query, including on a retry.
+    while (true) {
+      const records = await firestoreModule.getDocsFromServer(ownRecords);
+      if (records.empty) break;
+      const batch = firestoreModule.writeBatch(firestore);
+      for (const record of records.docs) {
+        if (group === 'ratings') batch.delete(record.ref);
+        else if (group === 'revisions') batch.update(record.ref, { correctedByUid: null });
+        else batch.update(record.ref, erasedSeat());
+      }
+      await batch.commit();
+    }
+  }
+}
+
 /** Anonymizes, hands over or deletes every game the account can read. */
 async function releaseGames(firestore: Firestore, uid: string): Promise<void> {
-  const games = await firestoreModule.getDocs(firestoreModule.query(
+  const games = await firestoreModule.getDocsFromServer(firestoreModule.query(
     firestoreModule.collection(firestore, 'games'),
     firestoreModule.where('memberIds', 'array-contains', uid),
   ));
@@ -1099,27 +1284,12 @@ async function releaseGames(firestore: Firestore, uid: string): Promise<void> {
     const game = gameSnapshot.data() as { organizerId?: string; memberIds?: string[] };
     const gameRef = gameSnapshot.ref;
     const ownSeatId = `${gameSnapshot.id}-${uid}`;
-    const [participants, ownRevisions, ownRating] = await Promise.all([
-      firestoreModule.getDocs(firestoreModule.collection(gameRef, 'participants')),
-      firestoreModule.getDocs(firestoreModule.query(firestoreModule.collection(gameRef, 'revisions'), firestoreModule.where('correctedByUid', '==', uid))),
-      firestoreModule.getDoc(firestoreModule.doc(firestore, 'games', gameSnapshot.id, 'ratings', uid)),
-    ]);
-    // The anonymous aggregate keeps the score; only the personal record goes.
-    if (ownRating.exists()) await firestoreModule.deleteDoc(ownRating.ref);
+    const participants = await firestoreModule.getDocsFromServer(firestoreModule.collection(gameRef, 'participants'));
     const seats = participants.docs.map((document) => ({ ref: document.ref, id: document.id, ...(document.data() as Partial<GameParticipant>) }));
     const ownSeat = seats.find((seat) => seat.id === ownSeatId && seat.userId === uid);
     const anonymize = (batch: WriteBatch) => {
-      if (ownSeat) {
-        batch.update(ownSeat.ref, {
-          userId: null,
-          kind: 'guest',
-          displayName: '',
-          response: 'detached',
-          anonymizedAt: firestoreModule.serverTimestamp(),
-        });
-      }
+      if (ownSeat) batch.update(ownSeat.ref, erasedSeat());
     };
-    const forgetCorrections = (batch: WriteBatch) => ownRevisions.docs.forEach((revision) => batch.update(revision.ref, { correctedByUid: null }));
 
     if (game.organizerId !== uid) {
       const batch = firestoreModule.writeBatch(firestore);
@@ -1137,7 +1307,6 @@ async function releaseGames(firestore: Firestore, uid: string): Promise<void> {
       batch.update(gameRef, { organizerId: successor.userId, memberIds: firestoreModule.arrayRemove(uid), updatedAt: Date.now() });
       batch.update(successor.ref, { response: 'organizer' });
       anonymize(batch);
-      forgetCorrections(batch);
       await batch.commit();
       continue;
     }
@@ -1146,7 +1315,7 @@ async function releaseGames(firestore: Firestore, uid: string): Promise<void> {
     if ((game.memberIds ?? []).some((member) => member !== uid)) {
       await firestoreModule.updateDoc(gameRef, { memberIds: [uid], updatedAt: Date.now() });
     }
-    const revisions = await firestoreModule.getDocs(firestoreModule.collection(gameRef, 'revisions'));
+    const revisions = await firestoreModule.getDocsFromServer(firestoreModule.collection(gameRef, 'revisions'));
     await commitInChunks(firestore, [
       ...participants.docs.map((document) => (batch: WriteBatch) => batch.delete(document.ref)),
       ...revisions.docs.map((document) => (batch: WriteBatch) => batch.delete(document.ref)),
@@ -1159,12 +1328,13 @@ async function releaseGames(firestore: Firestore, uid: string): Promise<void> {
  * Deletes the signed-in account and its data from the app itself (Spark plan, no
  * server). Every step tolerates a previous interrupted attempt, so it can be retried.
  */
-export async function deleteFirebaseAccount(askPassword: PasswordPrompt): Promise<void> {
+export async function deleteFirebaseAccount(askPassword: PasswordPrompt, onMarked?: () => void, onDataErased?: () => void): Promise<void> {
   requireFirebase();
   const { firestore, auth } = await modules();
-  const appleAuthorizationCode = await reauthenticateForDeletion(askPassword);
   const user = requireUser(auth);
   const uid = user.uid;
+  const appleAuthorizationCode = await reauthenticateForDeletion(askPassword);
+  if (requireUser(auth).uid !== uid) throw codedError('unauthenticated', 'The active account changed.');
 
   // Apple requires apps to revoke the Sign in with Apple token of a deleted account. Its
   // authorization code expires within minutes, so it is used before the long clean-up;
@@ -1174,17 +1344,19 @@ export async function deleteFirebaseAccount(askPassword: PasswordPrompt): Promis
   // The deletion marker comes first: the rules only let a player anonymize their seats and
   // remove their ratings and refused friend requests once it exists, and it never goes.
   const markerRef = firestoreModule.doc(firestore, 'deletedAccounts', uid);
-  const marker = await firestoreModule.getDoc(markerRef);
+  const marker = await firestoreModule.getDocFromServer(markerRef);
   if (!marker.exists()) await firestoreModule.setDoc(markerRef, { deletedAt: firestoreModule.serverTimestamp() });
 
-  await releaseGames(firestore, uid);
+  onMarked?.();
 
-  const [friends, requestsFrom, requestsTo, guests, notifications] = await Promise.all([
-    firestoreModule.getDocs(firestoreModule.collection(firestore, `users/${uid}/friends`)),
-    firestoreModule.getDocs(firestoreModule.query(firestoreModule.collection(firestore, 'friendRequests'), firestoreModule.where('fromUid', '==', uid))),
-    firestoreModule.getDocs(firestoreModule.query(firestoreModule.collection(firestore, 'friendRequests'), firestoreModule.where('toUid', '==', uid))),
-    firestoreModule.getDocs(firestoreModule.collection(firestore, `users/${uid}/guests`)),
-    firestoreModule.getDocs(firestoreModule.collection(firestore, `users/${uid}/notifications`)),
+  // Revoke invitations before enumerating games. Blocked and deleting users
+  // cannot become friends, so a new game cannot race the final cleanup.
+  const [friends, requestsFrom, requestsTo, guests, blocked] = await Promise.all([
+    firestoreModule.getDocsFromServer(firestoreModule.collection(firestore, `users/${uid}/friends`)),
+    firestoreModule.getDocsFromServer(firestoreModule.query(firestoreModule.collection(firestore, 'friendRequests'), firestoreModule.where('fromUid', '==', uid))),
+    firestoreModule.getDocsFromServer(firestoreModule.query(firestoreModule.collection(firestore, 'friendRequests'), firestoreModule.where('toUid', '==', uid))),
+    firestoreModule.getDocsFromServer(firestoreModule.collection(firestore, `users/${uid}/guests`)),
+    firestoreModule.getDocsFromServer(firestoreModule.collection(firestore, `users/${uid}/blocked`)),
   ]);
   await commitInChunks(firestore, [
     ...friends.docs.flatMap((friend) => [
@@ -1193,28 +1365,31 @@ export async function deleteFirebaseAccount(askPassword: PasswordPrompt): Promis
     ]),
     ...[...requestsFrom.docs, ...requestsTo.docs].map((request) => (batch: WriteBatch) => batch.delete(request.ref)),
     ...guests.docs.map((guest) => (batch: WriteBatch) => batch.delete(guest.ref)),
-    ...notifications.docs.map((notice) => (batch: WriteBatch) => batch.delete(notice.ref)),
+    ...blocked.docs.map((entry) => (batch: WriteBatch) => batch.delete(entry.ref)),
   ]);
+
+  await releaseGames(firestore, uid);
+  await eraseRemainingContributions(firestore, uid);
+  const notifications = await firestoreModule.getDocsFromServer(firestoreModule.collection(firestore, `users/${uid}/notifications`));
+  await commitInChunks(firestore, notifications.docs.map((notice) => (batch: WriteBatch) => batch.delete(notice.ref)));
 
   // The public profile and its handle go last: an interrupted deletion leaves a working
   // profile behind, and trying again picks up where it stopped.
   const profileRef = firestoreModule.doc(firestore, 'profiles', uid);
-  const profile = await firestoreModule.getDoc(profileRef);
+  const profile = await firestoreModule.getDocFromServer(profileRef);
   const handle = profile.data()?.handle;
   const profileBatch = firestoreModule.writeBatch(firestore);
   if (typeof handle === 'string' && handle) {
     const handleRef = firestoreModule.doc(firestore, 'handles', handle);
-    const handleDoc = await firestoreModule.getDoc(handleRef);
+    const handleDoc = await firestoreModule.getDocFromServer(handleRef);
     if (handleDoc.data()?.uid === uid) profileBatch.delete(handleRef);
   }
   if (profile.exists()) profileBatch.delete(profileRef);
-  await profileBatch.commit();
+  if (profile.exists() || handle) await profileBatch.commit();
 
-  try {
-    await authModule.deleteUser(user);
-  } catch (error) {
-    // An old anonymous session cannot sign in again; its data is already gone, so
-    // leaving the empty Auth record behind is acceptable.
-    if (!user.isAnonymous || (error as { code?: unknown })?.code !== 'auth/requires-recent-login') throw error;
-  }
+  // Never claim deletion succeeded while an Auth record still exists, even
+  // for anonymous accounts. Keep the session available for a retry.
+  if (requireUser(auth).uid !== uid) throw codedError('unauthenticated', 'The active account changed.');
+  onDataErased?.();
+  await authModule.deleteUser(user);
 }

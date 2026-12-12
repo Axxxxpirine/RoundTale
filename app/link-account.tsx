@@ -28,7 +28,7 @@ export default function LinkAccountScreen() {
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [appleAvailable, setAppleAvailable] = useState(Platform.OS === 'ios');
-  const { control, handleSubmit, formState: { errors } } = useForm<Values>({
+  const { control, setFocus, handleSubmit, formState: { errors } } = useForm<Values>({
     resolver: zodResolver(signInSchema),
     defaultValues: { email: '', password: '' },
   });
@@ -47,23 +47,26 @@ export default function LinkAccountScreen() {
     setLoading(true);
     setMessage(null);
     try {
+      const generation = useAppStore.getState().sessionGeneration;
       const identity = await linkGuestAccount(method);
+      if (generation !== useAppStore.getState().sessionGeneration || identity.uid !== user.uid) return;
       // Same uid: the store keeps every game, friend and guest player.
       setAuthenticatedUser({ ...user, email: identity.email, guest: false });
-      Alert.alert(t('settings.linkTitle'), method.provider === 'email' ? t('settings.linkVerify') : t('settings.linkDone'));
+      Alert.alert(t('settings.linkTitle'), method.provider === 'email' ? t(identity.verificationSent === false ? 'auth.verifyFailed' : 'settings.linkVerify') : t('settings.linkDone'));
       router.back();
     } catch (error) {
       if (isAuthCancellation(error)) return;
-      if (__DEV__) console.warn('account link failed', error);
       setMessage(t(authErrorKey(error)));
     } finally {
       setLoading(false);
     }
   };
 
+  const submitEmail = handleSubmit((values) => link({ provider: 'email', ...values }));
+
   return (
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.keyboard}>
-    <Screen topInset={false}>
+    <Screen topInset={false} size="auth">
       <Stack.Screen options={{ title: t('settings.linkTitle'), headerLeft: () => <NavigationBackButton fallback="/settings" /> }} />
       <Text maxFontSizeMultiplier={1.5} style={[styles.subtitle, { color: theme.colors.textMuted }]}>{t('settings.linkSubtitle')}</Text>
       <View style={styles.form}>
@@ -86,19 +89,19 @@ export default function LinkAccountScreen() {
         <Controller control={control} name="email" render={({ field: { onChange, onBlur, value, ref } }) => (
           <View>
             <Text maxFontSizeMultiplier={1.5} style={[styles.label, { color: theme.colors.textMuted }]}>{t('auth.email')}</Text>
-            <TextInput testID="link-email" ref={ref} accessibilityLabel={t('auth.email')} autoCapitalize="none" autoComplete="email" keyboardType="email-address" onBlur={onBlur} onChangeText={onChange} value={value} style={[styles.input, { color: theme.colors.text, backgroundColor: theme.colors.surface, borderColor: errors.email ? theme.colors.error : theme.colors.line }]} />
+            <TextInput testID="link-email" ref={ref} accessibilityLabel={t('auth.email')} autoCapitalize="none" autoComplete="email" keyboardType="email-address" returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => setFocus('password')} onBlur={onBlur} onChangeText={onChange} value={value} style={[styles.input, { color: theme.colors.text, backgroundColor: theme.colors.surface, borderColor: errors.email ? theme.colors.error : theme.colors.line }]} />
             {errors.email ? <Text accessibilityRole="alert" style={[styles.fieldError, { color: theme.colors.error }]}>{t('auth.emailError')}</Text> : null}
           </View>
         )} />
         <Controller control={control} name="password" render={({ field: { onChange, onBlur, value, ref } }) => (
           <View>
             <Text maxFontSizeMultiplier={1.5} style={[styles.label, { color: theme.colors.textMuted }]}>{t('auth.password')}</Text>
-            <TextInput testID="link-password" ref={ref} accessibilityLabel={t('auth.password')} autoComplete="new-password" secureTextEntry onBlur={onBlur} onChangeText={onChange} value={value} style={[styles.input, { color: theme.colors.text, backgroundColor: theme.colors.surface, borderColor: errors.password ? theme.colors.error : theme.colors.line }]} />
+            <TextInput testID="link-password" ref={ref} accessibilityLabel={t('auth.password')} autoComplete="new-password" secureTextEntry returnKeyType="go" onSubmitEditing={loading ? undefined : submitEmail} onBlur={onBlur} onChangeText={onChange} value={value} style={[styles.input, { color: theme.colors.text, backgroundColor: theme.colors.surface, borderColor: errors.password ? theme.colors.error : theme.colors.line }]} />
             {errors.password ? <Text accessibilityRole="alert" style={[styles.fieldError, { color: theme.colors.error }]}>{t('auth.passwordError')}</Text> : null}
           </View>
         )} />
         {message ? <Text accessibilityRole="alert" style={[styles.message, { color: theme.colors.coral }]}>{message}</Text> : null}
-        <PrimaryButton testID="link-submit" label={t('settings.linkSubmit')} icon="navigate" loading={loading} onPress={handleSubmit((values) => link({ provider: 'email', ...values }))} />
+        <PrimaryButton testID="link-submit" label={t('settings.linkSubmit')} icon="navigate" loading={loading} onPress={submitEmail} />
       </View>
     </Screen>
     </KeyboardAvoidingView>

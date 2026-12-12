@@ -3,19 +3,24 @@ import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as AppleAuthentication from 'expo-apple-authentication';
 import { router } from 'expo-router';
-import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import i18n from '@/i18n';
 import { toAppLocale } from '@/i18n/locales';
 import type { z } from 'zod';
 
+import { centeredColumn, pageWidths, usePageLayout } from '@/components/ui/layout';
 import { BrandMark } from '@/components/ui/BrandMark';
 import { GoogleLogo } from '@/components/ui/GoogleLogo';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
+import { privacyPolicyUrl, SUPPORT_EMAIL } from '@/config/support';
 import { signInSchema } from '@/domain/schemas';
 import { authErrorKey, isAuthCancellation } from '@/services/firebase/authErrors';
-import { firebaseEnabled, loadProfile, registerEmail, sendReset, signInApple, signInEmail, signInGoogle, signInGuest } from '@/services/firebase/client';
+import {
+  currentFirebaseUid, deleteFirebaseAccount, firebaseEnabled, isDeletionPending, loadProfile, registerEmail,
+  sendReset, signInApple, signInEmail, signInGoogle, signInGuest, signOutFirebase, type FirebaseIdentity,
+} from '@/services/firebase/client';
 import { useAppStore } from '@/store/useAppStore';
 import { useTheme } from '@/theme/useTheme';
 
@@ -25,13 +30,14 @@ export default function SignInScreen() {
   const { t } = useTranslation();
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  const { wide, windowTop } = usePageLayout();
   const setAuthenticatedUser = useAppStore((state) => state.setAuthenticatedUser);
   const [loading, setLoading] = useState(false);
   const [guestLoading, setGuestLoading] = useState(false);
   const [creating, setCreating] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [appleAvailable, setAppleAvailable] = useState(Platform.OS === 'ios');
-  const { control, getValues, handleSubmit, formState: { errors } } = useForm<SignInValues>({
+  const { control, setFocus, getValues, handleSubmit, formState: { errors } } = useForm<SignInValues>({
     resolver: zodResolver(signInSchema),
     defaultValues: { email: '', password: '' },
   });
@@ -41,7 +47,30 @@ export default function SignInScreen() {
     void AppleAuthentication.isAvailableAsync().then(setAppleAvailable).catch(() => setAppleAvailable(false));
   }, []);
 
-  const completeFirebaseSignIn = async (identity: Awaited<ReturnType<typeof signInEmail>>) => {
+  const completeFirebaseSignIn = async (identity: FirebaseIdentity, password?: string) => {
+    // A previous cleanup can have removed the profile before it reached Firebase Auth.
+    // Never invite the user to recreate it, and never resume deletion without confirmation.
+    if (await isDeletionPending(identity.uid)) {
+      const resume = await new Promise<boolean>((resolve) => {
+        Alert.alert(t('settings.delete'), t('settings.resumeDeletion'), [
+          { text: t('common.cancel'), style: 'cancel', onPress: () => resolve(false) },
+          { text: t('settings.delete'), style: 'destructive', onPress: () => resolve(true) },
+        ]);
+      });
+      if (await currentFirebaseUid() !== identity.uid) return;
+      if (!resume) {
+        if (!identity.guest) await signOutFirebase();
+        return;
+      }
+      try {
+        await deleteFirebaseAccount(async () => password ?? null);
+        await signOutFirebase().catch(() => undefined);
+        useAppStore.getState().clearSession();
+      } catch (error) {
+        if (!isAuthCancellation(error)) setMessage(t('settings.deleteError'));
+      }
+      return;
+    }
     // A new profile starts in the language the app is already shown in.
     const profile = await loadProfile(identity, toAppLocale(i18n.language));
     if (profile) {
@@ -62,8 +91,8 @@ export default function SignInScreen() {
     try {
       const identity = creating ? await registerEmail(values.email, values.password) : await signInEmail(values.email, values.password);
       // The next screen replaces this one: an inline message would never be seen.
-      if (creating) Alert.alert(t('auth.signUp'), t('auth.verifySent'));
-      await completeFirebaseSignIn(identity);
+      if (creating) Alert.alert(t('auth.signUp'), t(identity.verificationSent === false ? 'auth.verifyFailed' : 'auth.verifySent'));
+      await completeFirebaseSignIn(identity, values.password);
     } catch (error) {
       setMessage(t(authErrorKey(error)));
     } finally {
@@ -90,6 +119,7 @@ export default function SignInScreen() {
   };
 
   const providerSignIn = async (provider: 'apple' | 'google') => {
+    if (loading || guestLoading) return;
     if (!firebaseEnabled) {
       setMessage(t('auth.unavailable'));
       return;
@@ -130,13 +160,13 @@ export default function SignInScreen() {
   };
 
   return (
-    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={[styles.keyboard, { backgroundColor: theme.colors.background, paddingTop: insets.top }]}>
+    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={[styles.keyboard, { backgroundColor: theme.colors.background, paddingTop: insets.top + windowTop }]}>
       <ScrollView
         contentContainerStyle={[styles.root, { paddingBottom: Math.max(insets.bottom, 24) }]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        <View style={styles.hero}>
+        <View style={[styles.hero, wide && styles.wideHero]}>
           <View style={styles.brandRow}>
             <BrandMark size={42} color={theme.colors.textMuted} accent={theme.colors.coral} />
             <Text maxFontSizeMultiplier={1.4} numberOfLines={2} style={[styles.brand, { color: theme.colors.text, fontFamily: theme.typography.display }]}>RoundTale</Text>
@@ -149,18 +179,18 @@ export default function SignInScreen() {
           <Controller control={control} name="email" render={({ field: { onChange, onBlur, value, ref } }) => (
             <View>
               <Text maxFontSizeMultiplier={1.5} style={[styles.label, { color: theme.colors.textMuted }]}>{t('auth.email')}</Text>
-              <TextInput testID="auth-email" ref={ref} accessibilityHint={errors.email ? t('auth.emailError') : undefined} accessibilityLabel={t('auth.email')} autoCapitalize="none" autoComplete="email" keyboardType="email-address" onBlur={onBlur} onChangeText={onChange} value={value} style={[styles.input, { color: theme.colors.text, backgroundColor: theme.colors.surface, borderColor: errors.email ? theme.colors.error : theme.colors.line }]} />
+              <TextInput testID="auth-email" ref={ref} accessibilityHint={errors.email ? t('auth.emailError') : undefined} accessibilityLabel={t('auth.email')} autoCapitalize="none" autoComplete="email" keyboardType="email-address" returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => setFocus('password')} onBlur={onBlur} onChangeText={onChange} value={value} style={[styles.input, { color: theme.colors.text, backgroundColor: theme.colors.surface, borderColor: errors.email ? theme.colors.error : theme.colors.lineStrong }]} />
               {errors.email ? <Text accessibilityRole="alert" style={[styles.fieldError, { color: theme.colors.error }]}>{t('auth.emailError')}</Text> : null}
             </View>
           )} />
           <Controller control={control} name="password" render={({ field: { onChange, onBlur, value, ref } }) => (
             <View>
               <Text maxFontSizeMultiplier={1.5} style={[styles.label, { color: theme.colors.textMuted }]}>{t('auth.password')}</Text>
-              <TextInput testID="auth-password" ref={ref} accessibilityHint={errors.password ? t('auth.passwordError') : undefined} accessibilityLabel={t('auth.password')} autoComplete="password" secureTextEntry onBlur={onBlur} onChangeText={onChange} value={value} style={[styles.input, { color: theme.colors.text, backgroundColor: theme.colors.surface, borderColor: errors.password ? theme.colors.error : theme.colors.line }]} />
+              <TextInput testID="auth-password" ref={ref} accessibilityHint={errors.password ? t('auth.passwordError') : undefined} accessibilityLabel={t('auth.password')} autoComplete={creating ? 'new-password' : 'password'} secureTextEntry returnKeyType="go" onSubmitEditing={loading || guestLoading ? undefined : handleSubmit(submitEmail)} onBlur={onBlur} onChangeText={onChange} value={value} style={[styles.input, { color: theme.colors.text, backgroundColor: theme.colors.surface, borderColor: errors.password ? theme.colors.error : theme.colors.lineStrong }]} />
               {errors.password ? <Text accessibilityRole="alert" style={[styles.fieldError, { color: theme.colors.error }]}>{t('auth.passwordError')}</Text> : null}
             </View>
           )} />
-          {message ? <Text accessibilityRole="alert" style={[styles.message, { color: theme.colors.coral }]}>{message}</Text> : null}
+          {message ? <Text accessibilityRole="alert" style={[styles.message, { color: theme.colors.error }]}>{message}</Text> : null}
           <PrimaryButton testID="auth-submit" label={creating ? t('auth.signUp') : t('auth.signIn')} icon="navigate" loading={loading} disabled={guestLoading} onPress={handleSubmit(submitEmail)} />
           <View style={styles.providerStack}>
             {appleAvailable ? (
@@ -174,16 +204,24 @@ export default function SignInScreen() {
                 />
               </View>
             ) : null}
-            <Pressable accessibilityRole="button" accessibilityLabel={t('auth.google')} disabled={loading || guestLoading} onPress={() => void providerSignIn('google')} style={[styles.provider, { borderColor: theme.colors.line }, guestLoading && styles.busy]}>
+            <Pressable accessibilityRole="button" accessibilityLabel={t('auth.google')} disabled={loading || guestLoading} onPress={() => void providerSignIn('google')} style={[styles.provider, { borderColor: theme.colors.lineStrong }, guestLoading && styles.busy]}>
               <GoogleLogo size={21} />
               <Text maxFontSizeMultiplier={1.5} numberOfLines={2} style={[styles.providerLabel, { color: theme.colors.text }]}>{t('auth.google')}</Text>
             </Pressable>
           </View>
           <PrimaryButton testID="auth-guest" tone="secondary" label={t('auth.guest')} icon="person" loading={guestLoading} disabled={loading} onPress={() => void guestSignIn()} />
-          {!creating ? <Pressable accessibilityRole="button" onPress={() => void resetPassword()} style={styles.inlineAction}><Text style={[styles.inlineText, { color: theme.colors.textMuted }]}>{t('auth.forgot')}</Text></Pressable> : null}
-          <Pressable accessibilityRole="button" onPress={() => { setCreating((value) => !value); setMessage(null); }} style={styles.inlineAction}><Text style={[styles.inlineText, { color: theme.colors.teal }]}>{creating ? t('auth.existing') : t('auth.create')}</Text></Pressable>
+          {!creating ? <Pressable disabled={loading || guestLoading} accessibilityRole="button" onPress={() => void resetPassword()} style={styles.inlineAction}><Text style={[styles.inlineText, { color: theme.colors.textMuted }]}>{t('auth.forgot')}</Text></Pressable> : null}
+          <Pressable disabled={loading || guestLoading} accessibilityRole="button" onPress={() => { setCreating((value) => !value); setMessage(null); }} style={styles.inlineAction}><Text style={[styles.inlineText, { color: theme.colors.teal }]}>{creating ? t('auth.existing') : t('auth.create')}</Text></Pressable>
         </View>
         <Text style={[styles.legal, { color: theme.colors.textMuted }]}>{t('auth.legal')}</Text>
+        <Pressable
+          testID="auth-privacy"
+          accessibilityRole="link"
+          onPress={() => void Linking.openURL(privacyPolicyUrl(i18n.language)).catch(() => Alert.alert(t('settings.privacy'), t('settings.linkError', { email: SUPPORT_EMAIL })))}
+          style={styles.inlineAction}
+        >
+          <Text style={[styles.inlineText, { color: theme.colors.teal }]}>{t('settings.privacyPolicy')}</Text>
+        </Pressable>
         <Pressable testID="auth-legal" accessibilityRole="link" onPress={() => router.push('/legal')} style={styles.inlineAction}>
           <Text style={[styles.inlineText, { color: theme.colors.teal }]}>{t('legal.title')}</Text>
         </Pressable>
@@ -194,7 +232,8 @@ export default function SignInScreen() {
 
 const styles = StyleSheet.create({
   keyboard: { flex: 1 },
-  root: { flexGrow: 1, paddingHorizontal: 24, paddingTop: 24 },
+  root: { ...centeredColumn(pageWidths.auth), flexGrow: 1, justifyContent: 'center', paddingHorizontal: 24, paddingTop: 24 },
+  wideHero: { flexGrow: 0, paddingVertical: 32 },
   hero: { flexGrow: 1, justifyContent: 'center', minHeight: 280 },
   brandRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 36 },
   brand: { fontSize: 21, fontWeight: '700', letterSpacing: -0.4 },
@@ -205,7 +244,7 @@ const styles = StyleSheet.create({
   input: { minHeight: 50, borderWidth: 1, borderRadius: 12, paddingHorizontal: 14, fontSize: 17 },
   providerStack: { gap: 10 },
   appleButton: { width: '100%', height: 50 },
-  provider: { minHeight: 52, borderWidth: 1, borderRadius: 12, flexDirection: 'row', gap: 12, alignItems: 'center', justifyContent: 'center', paddingVertical: 8, paddingHorizontal: 52 },
+  provider: { minHeight: 52, borderWidth: 1, borderRadius: 12, flexDirection: 'row', gap: 12, alignItems: 'center', justifyContent: 'center', paddingVertical: 8, paddingHorizontal: 16 },
   providerLabel: { flexShrink: 1, fontSize: 16, fontWeight: '600', textAlign: 'center' },
   busy: { opacity: 0.5 },
   inlineAction: { minHeight: 48, alignItems: 'center', justifyContent: 'center' },

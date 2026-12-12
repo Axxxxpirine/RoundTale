@@ -57,7 +57,6 @@ export const esLatamDiff: DeepPartial<Catalog> = {
     chooseWinner: '¿Quién ganó?',
     resultSaveError: 'No se guardó el resultado. Revisa tu conexión y vuelve a intentarlo.',
     rate: 'Tu calificación',
-    rateHelp: 'A partir de dos calificaciones solo se verá el promedio.',
     submitRating: 'Enviar mi calificación',
     ratingSubmitted: 'Calificación enviada: {{score}} de 5. Ya no se puede cambiar.',
     ratingError: 'No se envió la calificación. Revisa tu conexión y vuelve a elegir una calificación.',
@@ -72,7 +71,6 @@ export const esLatamDiff: DeepPartial<Catalog> = {
     increaseLifeBy_other: 'Agregar {{count}} vidas',
     directEdit: 'Ingresar valor',
     commanderTaxHelp: 'El costo adicional aumenta en 2 cada vez que este comandante se lanza de nuevo desde la zona de mando.',
-    commanderDamageHelp: 'Cada punto agregado también quita una vida. El umbral oficial es de 21 del mismo comandante.',
   },
   editGame: {
     addPlayer: 'Agregar a {{name}} a la partida',

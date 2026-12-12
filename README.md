@@ -2,7 +2,9 @@
 
 Life counter and shared game journal for in-person Magic: The Gathering games.
 
-[Download on the App Store](https://apps.apple.com/app/id6807218469) · iPhone, iOS 16.4 or later · English and French
+[Download on the App Store](https://apps.apple.com/app/id6807218469) · iOS 16.4 or later
+
+Version 1.1 adds iPad layouts. The app supports ten locale variants across French, English, German, Italian, Spanish and Portuguese.
 
 ## What it does
 
@@ -23,15 +25,15 @@ The app is built and maintained for iOS. The Android configuration is still in t
 
 ## Running locally
 
-You need Node.js, Xcode with an iOS Simulator, CocoaPods, Java 21 or newer (for the Firebase emulators) and the Firebase CLI (`npx firebase` works too). RoundTale uses native modules, so it runs in a development build, not in Expo Go.
+You need Node.js 22.22 or newer, npm, Xcode with an iOS Simulator, CocoaPods, Java 21 or newer (for the Firebase emulators) and the Firebase CLI (`npx firebase` works too). RoundTale uses native modules, so it runs in a development build, not in Expo Go.
 
-1. Install the dependencies: `npm install`.
+1. Install the locked dependencies with `npm ci`. The local CommonJS adapter under `packages/` lets Expo Router use the patched ESM URI decoder.
 2. Create your own free Firebase project and register an iOS app in it, then put its `GoogleService-Info.plist` at the repository root. [FIREBASE_SETUP.md](FIREBASE_SETUP.md) walks through every step. Never commit this file.
 3. Copy `.firebaserc.example` to `.firebaserc` and put your Firebase project id in it, copy `.env.example` to `.env.local`, then set `EXPO_PUBLIC_FIREBASE_ENABLED=true`. Keep `EXPO_PUBLIC_USE_FIREBASE_EMULATORS=true` to work against the local Emulator Suite instead of a real database.
 4. Start the emulators: `npm run firebase:emulators`.
 5. Build and launch the app in the simulator: `npm run ios` (it runs `expo run:ios`, which generates the native project the first time).
 
-Email and guest sign-in work with your own Firebase project. Sign in with Google also needs your own OAuth client: replace `expo.extra.googleIosClientId` in `app.json` with the iOS client id from your `GoogleService-Info.plist`. Running on a physical iPhone needs your own Apple team in `expo.ios.appleTeamId`.
+Email and guest sign-in work with your own Firebase project. Sign in with Google also needs your own OAuth client: replace `expo.extra.googleIosClientId` in `app.json` with the iOS client id from your `GoogleService-Info.plist`. Running on a physical iPhone or iPad needs your own Apple team in `expo.ios.appleTeamId`.
 
 ## Checks
 
@@ -44,6 +46,8 @@ npm run test:rules  # Firestore security rules against the emulator
 ```
 
 The end-to-end iOS scenario (Maestro, two accounts) is described in [E2E_TESTING.md](E2E_TESTING.md).
+
+Before testing a release on hardware, register each device with AdMob using the comma-separated IDs in `EXPO_PUBLIC_ADMOB_TEST_DEVICE_IDS` at build time. Verify the test-ad label on each device. Development builds use a test unit. Check the UMP message and privacy options in every target region. The app only requests non-personalized ads. Test StoreKit in the sandbox, including Ask to Buy, interrupted purchases and restore after reinstall.
 
 ## Project layout
 

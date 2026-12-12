@@ -8,14 +8,21 @@ const {
 const {
   arrayRemove,
   collection,
+  collectionGroup,
   deleteDoc,
+  deleteField,
   doc,
+  documentId,
+  endAt,
   getDoc,
   getDocs,
   increment,
+  limit,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
+  startAt,
   Timestamp,
   updateDoc,
   where,
@@ -120,6 +127,21 @@ describe('profiles and handles', () => {
     batch.set(doc(firestore, 'handles', 'noa_release'), { uid: 'noa', claimedAt: serverTimestamp() });
     batch.set(doc(firestore, 'profiles', 'noa'), { uid: 'noa', handle: 'noa_release', displayName: 'Noa', locale: 'fr', updatedAt: serverTimestamp(), email: 'noa@example.test' });
     await assertFails(batch.commit());
+  });
+
+  test('only its owner can read an old profile carrying identity fields', async () => {
+    await seed({ 'profiles/noa': { ...profile('noa', 'noa_h'), email: 'noa@example.test', photoUrl: null } });
+    await assertFails(getDoc(doc(db('lea'), 'profiles/noa')));
+    await assertSucceeds(getDoc(doc(db('noa'), 'profiles/noa')));
+  });
+
+  test('an old profile can be cleaned while updating the language', async () => {
+    await seedAccounts('noa');
+    await seed({ 'profiles/noa': { ...profile('noa', 'noa_h'), email: 'noa@example.test', photoUrl: null } });
+    const ref = doc(db('noa'), 'profiles/noa');
+    await assertFails(updateDoc(ref, { locale: 'fr-FR' }));
+    await assertSucceeds(updateDoc(ref, { locale: 'fr-FR', email: deleteField(), photoUrl: deleteField(), updatedAt: serverTimestamp() }));
+    await assertSucceeds(getDoc(doc(db('lea'), 'profiles/noa')));
   });
 
   test('a handle is released only together with its profile', async () => {
@@ -247,6 +269,7 @@ function createGameBatch(firestore, gameId, organizer, invitees, guests = 0, sta
   const batch = writeBatch(firestore);
   batch.set(doc(firestore, 'games', gameId), {
     organizerId: organizer, memberIds: [organizer, ...invitees], status, revision: 1, result: null,
+    createdAt: serverTimestamp(),
     format: 'commander', ratingCount: 0, ratingSum: 0, updatedAt: Date.now(),
   });
   batch.set(doc(firestore, 'games', gameId, 'participants', `${gameId}-${organizer}`), organizerSeat(gameId, organizer));
@@ -275,7 +298,78 @@ async function seedCompletedGame({ accepted = ['lea'], pending = [] } = {}) {
   await seed(writes);
 }
 
+describe('private blocks', () => {
+  function block(firestore, uid, other) {
+    const batch = writeBatch(firestore);
+    batch.set(doc(firestore, `users/${uid}/blocked/${other}`), { uid: other, displayName: other, createdAt: serverTimestamp() });
+    batch.delete(doc(firestore, `users/${uid}/friends/${other}`));
+    batch.delete(doc(firestore, `users/${other}/friends/${uid}`));
+    return batch.commit();
+  }
+
+  test('only the owner manages a private block, never themselves', async () => {
+    await seedAccounts('noa', 'lea');
+    const owner = db('noa');
+    const entry = 'users/noa/blocked/lea';
+    await assertFails(block(owner, 'noa', 'noa'));
+    await assertFails(block(db('lea'), 'noa', 'lea'));
+    await assertFails(setDoc(doc(owner, entry), { uid: 'lea', displayName: '', createdAt: serverTimestamp() }));
+    await assertSucceeds(block(owner, 'noa', 'lea'));
+    await assertSucceeds(getDocs(collection(owner, 'users/noa/blocked')));
+    await assertFails(getDoc(doc(db('lea'), entry)));
+    await assertFails(deleteDoc(doc(db('lea'), entry)));
+    await assertFails(updateDoc(doc(owner, entry), { displayName: 'Other' }));
+    await assertFails(friendRequestBatch(db('lea'), 'lea', 'noa').commit());
+    await assertFails(friendRequestBatch(owner, 'noa', 'lea').commit());
+    await assertSucceeds(deleteDoc(doc(owner, entry)));
+    await assertSucceeds(friendRequestBatch(db('lea'), 'lea', 'noa').commit());
+  });
+
+  test('blocking revokes both mirrors and stops new invitations in both directions', async () => {
+    await seedAccounts('noa', 'lea');
+    await seedFriends('noa', 'lea');
+    const owner = db('noa');
+    await assertFails(setDoc(doc(owner, 'users/noa/blocked/lea'), { uid: 'lea', displayName: 'Lea', createdAt: serverTimestamp() }));
+    await assertSucceeds(block(owner, 'noa', 'lea'));
+    await assertFails(createGameBatch(owner, 'g1', 'noa', ['lea']).commit());
+    await assertFails(createGameBatch(db('lea'), 'g2', 'lea', ['noa']).commit());
+    await assertFails(setDoc(doc(db('lea'), 'users/lea/friends/noa'), { uid: 'noa', since: serverTimestamp() }));
+  });
+
+  test('already pending contacts may be refused but cannot be accepted while blocked', async () => {
+    await seedAccounts('noa', 'lea');
+    await seedCompletedGame({ accepted: [], pending: ['lea'] });
+    await assertSucceeds(friendRequestBatch(db('noa'), 'noa', 'lea').commit());
+    const recipient = db('lea');
+    await assertSucceeds(block(recipient, 'lea', 'noa'));
+    await assertFails(acceptBatch(recipient, 'noa', 'lea').commit());
+    await assertFails(updateDoc(doc(recipient, 'games/g1/participants/g1-lea'), { response: 'accepted', respondedAt: serverTimestamp() }));
+    await assertSucceeds(updateDoc(doc(recipient, 'friendRequests/noa_lea'), { status: 'declined', updatedAt: serverTimestamp() }));
+  });
+});
+
 describe('games', () => {
+  test('a retry can check for a single visible creation without exposing other tables', async () => {
+    await seedAccounts('noa', 'lea');
+    const lookup = (uid) => getDocs(query(collection(db(uid), 'games'),
+      where('memberIds', 'array-contains', uid), orderBy(documentId()), startAt('retry'), endAt('retry')));
+    expect((await assertSucceeds(lookup('noa'))).empty).toBe(true);
+    await assertSucceeds(createGameBatch(db('noa'), 'retry', 'noa', [], 1).commit());
+    expect((await assertSucceeds(lookup('noa'))).size).toBe(1);
+    expect((await assertSucceeds(lookup('lea'))).empty).toBe(true);
+    await assertFails(createGameBatch(db('noa'), 'retry', 'noa', [], 1).commit());
+    await assertSucceeds(updateDoc(doc(db('noa'), 'games/retry'), {
+      status: 'completed', result: { type: 'draw', winnerParticipantId: null }, updatedAt: Date.now(),
+    }));
+  });
+
+  test('replaying a creation cannot overwrite an existing live table', async () => {
+    await seedAccounts('noa');
+    const owner = db('noa');
+    await assertSucceeds(createGameBatch(owner, 'retry', 'noa', [], 1).commit());
+    await assertFails(createGameBatch(owner, 'retry', 'noa', [], 1).commit());
+  });
+
   test('an organizer creates a game with an invited friend and a guest', async () => {
     await seedAccounts('noa', 'lea');
     await seedFriends('noa', 'lea');
@@ -328,7 +422,8 @@ describe('games', () => {
     await seed({ 'users/mia/notifications/gameInvite_g1': { kind: 'gameInvite', actorUid: 'noa', targetId: 'g1', createdAt: Timestamp.now(), readAt: Timestamp.now() } });
     const firestore = db('noa');
     const batch = writeBatch(firestore);
-    batch.update(doc(firestore, 'games', 'g1'), { memberIds: ['noa', 'mia'], updatedAt: Date.now() });
+    batch.update(doc(firestore, 'games', 'g1'), { memberIds: ['noa', 'mia'], revision: 2, updatedAt: Date.now() });
+    batch.set(doc(firestore, 'games/g1/revisions/2'), { revision: 2, correctedAt: serverTimestamp(), correctedByUid: 'noa', fields: ['participants'] });
     batch.set(doc(firestore, 'games', 'g1', 'participants', 'g1-mia'), inviteSeat('g1', 'mia'));
     batch.set(doc(firestore, 'users', 'mia', 'notifications', 'gameInvite_g1'), {
       kind: 'gameInvite', actorUid: 'noa', targetId: 'g1', createdAt: serverTimestamp(), readAt: null,
@@ -343,6 +438,64 @@ describe('games', () => {
     await assertFails(updateDoc(seat, { commanders: [{ id: 'c1', name: 'A', imageUri: null }, { id: 'c2', name: 'B', imageUri: null }, { id: 'c3', name: 'C', imageUri: null }] }));
     await assertFails(updateDoc(seat, { commanders: [{ id: 'c1', name: 'Atraxa', imageUri: null, notes: 'x' }] }));
     await assertSucceeds(updateDoc(seat, { commanders: [{ id: 'c1', name: 'Atraxa', imageUri: 'https://cards.scryfall.io/small/a.jpg' }] }));
+  });
+
+  test('only card images from the Scryfall CDN are accepted', async () => {
+    await seedCompletedGame();
+    const seat = doc(db('noa'), 'games/g1/participants/g1-noa');
+    const save = (imageUri) => updateDoc(seat, { commanders: [{ id: 'c1', name: 'Atraxa', imageUri }] });
+    await assertSucceeds(save('https://cards.scryfall.io/small/front/b/e/123.jpg?1724589173'));
+    for (const source of ['https://example.test/card.jpg', 'https://cards.scryfall.io.example.test/card.jpg', 'https://cards.scryfall.io@example.test/card.jpg']) {
+      await assertFails(save(source));
+    }
+  });
+
+  test('the 1.0.3 editor can save its localized deleted-player label without restoring a name', async () => {
+    await seedCompletedGame({ accepted: [] });
+    const owner = db('noa');
+    const seat = doc(owner, 'games/g1/participants/g1-lea');
+    await seed({
+      [seat.path]: { id: seat.id, userId: null, kind: 'guest', displayName: '', response: 'detached', seat: 1, commanders: [], anonymizedAt: Timestamp.now() },
+    });
+    const edit = writeBatch(owner);
+    edit.update(doc(owner, 'games/g1'), { revision: 2, lastCorrectionFields: ['duration'], accumulatedDurationMs: 120000 });
+    edit.update(seat, { displayName: 'Joueur supprimé', seat: 1, commanders: [] });
+    edit.set(doc(owner, 'games/g1/revisions/2'), { revision: 2, correctedAt: serverTimestamp(), correctedByUid: 'noa', fields: ['duration'] });
+    await assertSucceeds(edit.commit());
+    for (const label of ['Gelöschter Spieler', 'Deleted player', 'Jugador eliminado', 'Giocatore eliminato', 'Jogador excluído', 'Jogador eliminado', '']) {
+      await assertSucceeds(updateDoc(seat, { displayName: label }));
+    }
+    await assertFails(updateDoc(seat, { displayName: 'Deleted player · Lea' }));
+    await assertFails(updateDoc(seat, { userId: 'lea', displayName: 'Deleted player' }));
+  });
+
+  test('a repaired game accepts corrections without reinstating an identity', async () => {
+    await seedCompletedGame({ accepted: [] });
+    const firestore = db('noa');
+    const game = doc(firestore, 'games/g1');
+    const seat = doc(firestore, 'games/g1/participants/g1-anonymous-test');
+    await seed({
+      'games/g1': { ...(await getDoc(game)).data(), privacyRevision: 1 },
+      [seat.path]: { id: seat.id, userId: null, kind: 'guest', displayName: '', response: 'detached', seat: 1, commanders: [], anonymizedAt: Timestamp.now() },
+    });
+    const edit = writeBatch(firestore);
+    edit.update(game, { revision: 2, lastCorrectionFields: ['duration'], accumulatedDurationMs: 120000 });
+    edit.update(seat, { seat: 1, commanders: [] });
+    edit.set(doc(firestore, 'games/g1/revisions/2'), { revision: 2, correctedAt: serverTimestamp(), correctedByUid: 'noa', fields: ['duration'] });
+    await assertSucceeds(edit.commit());
+    await assertFails(updateDoc(seat, { displayName: 'Former name' }));
+    await assertFails(deleteDoc(doc(firestore, 'games/g1/revisions/2')));
+  });
+
+  test('a stale counter, pause or finish cannot erase a completed result', async () => {
+    await seedCompletedGame();
+    const game = doc(db('noa'), 'games/g1');
+    await assertFails(updateDoc(game, { status: 'live', result: null, revision: 1, tracker: { players: {} } }));
+    await assertFails(updateDoc(game, { status: 'paused', result: null }));
+    await assertFails(updateDoc(game, { tracker: { players: {} }, updatedAt: Date.now() }));
+    await assertFails(updateDoc(game, { result: { type: 'draw', winnerParticipantId: null } }));
+    await assertFails(updateDoc(game, { result: { type: 'draw', winnerParticipantId: null }, revision: 2 }));
+    expect((await getDoc(game)).data().result.winnerParticipantId).toBe('g1-noa');
   });
 
   test('a result is a known type with an optional winner', async () => {
@@ -534,6 +687,60 @@ describe('ratings', () => {
 });
 
 describe('account deletion', () => {
+  test('deletion finds own contributions after a decline, a detachment or removal from the game', async () => {
+    await seedCompletedGame({ accepted: [] });
+    await seed({
+      'games/g1/participants/g1-lea': { ...inviteSeat('g1', 'lea'), response: 'declined' },
+      'games/g2/participants/g2-lea': { ...inviteSeat('g2', 'lea'), response: 'detached' },
+      'games/g2': { organizerId: 'noa', memberIds: ['noa'], status: 'completed', revision: 1, ratingCount: 1, ratingSum: 3 },
+      'games/g2/ratings/lea': { uid: 'lea', score: 3, createdAt: Timestamp.now() },
+      'games/g3/ratings/lea': { uid: 'lea', score: 4, createdAt: Timestamp.now() },
+      'games/g1/ratings/noa': { uid: 'noa', score: 2, createdAt: Timestamp.now() },
+      'games/g1/revisions/2': { correctedByUid: 'lea', revision: 2, fields: ['participants'] },
+    });
+    const firestore = db('lea');
+    const groups = [['participants', 'userId', 2], ['ratings', 'uid', 2], ['revisions', 'correctedByUid', 1]];
+    const contributions = (group, field, uid) => getDocs(query(collectionGroup(firestore, group), where(field, '==', uid), limit(400)));
+    for (const [group, field] of groups) await assertFails(contributions(group, field, 'lea'));
+    await seed({ 'deletedAccounts/lea': { deletedAt: Timestamp.now() } });
+    for (const [group, field, expected] of groups) {
+      await assertFails(contributions(group, field, 'noa'));
+      await assertFails(getDocs(collectionGroup(firestore, group)));
+      const docs = await assertSucceeds(contributions(group, field, 'lea'));
+      expect(docs.size).toBe(expected);
+      const batch = writeBatch(firestore);
+      for (const record of docs.docs) {
+        if (group === 'ratings') batch.delete(record.ref);
+        else if (group === 'revisions') batch.update(record.ref, { correctedByUid: null });
+        else batch.update(record.ref, { userId: null, displayName: '', kind: 'guest', response: 'detached', anonymizedAt: serverTimestamp() });
+      }
+      await assertSucceeds(batch.commit());
+      expect((await contributions(group, field, 'lea')).empty).toBe(true);
+    }
+    await assertFails(getDoc(doc(firestore, 'games/g1')));
+    expect((await getDoc(doc(db('noa'), 'games/g1/participants/g1-lea'))).data().displayName).toBe('');
+    expect((await getDoc(doc(db('noa'), 'games/g1/ratings/noa'))).data().score).toBe(2);
+  });
+
+  test('redaction works across many old games and forbids accidental name restoration', async () => {
+    const uid = 'lea';
+    const data = { 'deletedAccounts/lea': { deletedAt: Timestamp.now() } };
+    for (let i = 0; i < 24; i++) {
+      data[`games/g${i}/participants/g${i}-lea`] = { ...inviteSeat('g' + i, uid), response: 'detached' };
+    }
+    data['games/g1'] = { organizerId: 'noa', memberIds: ['noa'], status: 'completed', revision: 1 };
+    await seed(data);
+    const firestore = db(uid);
+    const records = await getDocs(query(collectionGroup(firestore, 'participants'), where('userId', '==', uid)));
+    const batch = writeBatch(firestore);
+    for (const record of records.docs) {
+      batch.update(record.ref, { userId: null, displayName: '', kind: 'guest', response: 'detached', anonymizedAt: serverTimestamp() });
+    }
+    expect(records.size).toBe(24);
+    await assertSucceeds(batch.commit());
+    await assertFails(updateDoc(doc(db('noa'), 'games/g1/participants/g1-lea'), { displayName: 'Old name' }));
+  });
+
   test('a player leaves an anonymous seat in shared games', async () => {
     await seedCompletedGame({ accepted: ['lea'] });
     const firestore = db('lea');
@@ -574,10 +781,10 @@ describe('account deletion', () => {
     await seedCompletedGame({ accepted: [], pending: ['mia'] });
     const firestore = db('noa');
     await assertFails(deleteDoc(doc(firestore, 'games', 'g1')));
-    await assertSucceeds(updateDoc(doc(firestore, 'games', 'g1'), { memberIds: ['noa'], updatedAt: Date.now() }));
-    // Even alone in it, an organizer deletes a game only while deleting their account.
-    await assertFails(deleteDoc(doc(firestore, 'games', 'g1')));
+    // Removing an invitation to a completed game requires a correction or deletion.
+    await assertFails(updateDoc(doc(firestore, 'games', 'g1'), { memberIds: ['noa'], updatedAt: Date.now() }));
     await seed({ 'deletedAccounts/noa': { deletedAt: Timestamp.now() } });
+    await assertSucceeds(updateDoc(doc(firestore, 'games', 'g1'), { memberIds: ['noa'], updatedAt: Date.now() }));
     const batch = writeBatch(firestore);
     batch.delete(doc(firestore, 'games', 'g1', 'participants', 'g1-mia'));
     batch.delete(doc(firestore, 'games', 'g1', 'participants', 'g1-noa'));

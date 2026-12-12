@@ -1,7 +1,14 @@
-import type { Game, GameResult, RatingAggregate, UserStats } from './types';
+import type { Friend, Game, GameParticipant, GameResult, RatingAggregate, UserStats } from './types';
 import { getCommanderIdentityKey } from './commanders';
 
-export function getElapsedMs(game: Game, now = Date.now()): number {
+// Old caches used the Firebase UID as a placeholder while resolving a friend.
+// Do not offer unresolved profiles as seats or copy that placeholder into a game.
+export function isInvitableFriend(friend: Friend) {
+  return friend.status === 'accepted' && !!friend.handle && friend.handle !== friend.uid
+    && !!friend.displayName.trim() && friend.displayName !== friend.uid;
+}
+
+export function getElapsedMs(game: Pick<Game, 'status' | 'activeSegmentStartedAt' | 'accumulatedDurationMs'>, now = Date.now()): number {
   if (game.status === 'live' && game.activeSegmentStartedAt !== null) {
     return game.accumulatedDurationMs + Math.max(0, now - game.activeSegmentStartedAt);
   }
@@ -27,6 +34,16 @@ export function buildRatingAggregate(ratings: Record<string, number>): RatingAgg
   };
 }
 
+// Two accounts can share a display name. Use the visible seat order so the
+// timer, assistive announcements and winner selection distinguish the players.
+export function tableDisplayNames(participants: Pick<GameParticipant, 'id' | 'displayName'>[]) {
+  const keys = participants.map(({ displayName }) => displayName.trim().normalize('NFC').toLowerCase());
+  return new Map(participants.map(({ id, displayName }, index) => {
+    const key = keys[index]!;
+    return [id, keys.indexOf(key) === keys.lastIndexOf(key) ? displayName : `${index + 1} · ${displayName}`];
+  }));
+}
+
 export function isGameResultValid(game: Game, result: GameResult): boolean {
   if (result.type === 'winner') {
     if (!result.winnerParticipantId) return false;
@@ -34,29 +51,30 @@ export function isGameResultValid(game: Game, result: GameResult): boolean {
       (participant) => participant.id === result.winnerParticipantId && participant.response !== 'declined' && participant.response !== 'detached',
     );
   }
-  return result.winnerParticipantId === null;
+  return (result.type === 'draw' || result.type === 'noContest') && result.winnerParticipantId === null;
+}
+
+export function confirmedParticipation(game: Game, userId: string | undefined) {
+  if (!userId || game.status !== 'completed') return undefined;
+  return game.participants.find((participant) => participant.userId === userId
+    && (participant.response === 'organizer' || participant.response === 'accepted'));
 }
 
 export function calculateStats(games: Game[], userId: string): UserStats {
-  const eligible = games.filter((game) => {
-    if (game.status !== 'completed') return false;
-    return game.participants.some(
-      (participant) =>
-        participant.userId === userId &&
-        (participant.response === 'organizer' || participant.response === 'accepted'),
-    );
-  });
-  const wins = eligible.filter((game) => {
-    const me = game.participants.find((participant) => participant.userId === userId);
-    return game.result?.type === 'winner' && game.result.winnerParticipantId === me?.id;
-  }).length;
+  let gamesPlayed = 0;
+  let wins = 0;
+  let totalDurationMs = 0;
   const formats: UserStats['formats'] = {};
   const commanderCounts = new Map<string, { commander: NonNullable<UserStats['favoriteCommander']>; count: number }>();
 
-  for (const game of eligible) {
+  for (const game of games) {
+    const me = confirmedParticipation(game, userId);
+    if (!me) continue;
+    gamesPlayed++;
+    if (game.result?.type === 'winner' && game.result.winnerParticipantId === me.id) wins++;
+    totalDurationMs += getElapsedMs(game);
     formats[game.format] = (formats[game.format] ?? 0) + 1;
-    const me = game.participants.find((participant) => participant.userId === userId);
-    for (const commander of me?.commanders ?? []) {
+    for (const commander of me.commanders) {
       const identityKey = getCommanderIdentityKey(commander);
       const current = commanderCounts.get(identityKey);
       commanderCounts.set(identityKey, { commander, count: (current?.count ?? 0) + 1 });
@@ -67,10 +85,10 @@ export function calculateStats(games: Game[], userId: string): UserStats {
   const favoriteCommander = [...commanderCounts.values()].sort((a, b) => b.count - a.count)[0]?.commander ?? null;
 
   return {
-    gamesPlayed: eligible.length,
+    gamesPlayed,
     wins,
-    winRate: eligible.length === 0 ? 0 : wins / eligible.length,
-    totalDurationMs: eligible.reduce((sum, game) => sum + getElapsedMs(game), 0),
+    winRate: gamesPlayed === 0 ? 0 : wins / gamesPlayed,
+    totalDurationMs,
     favoriteFormat: favoriteFormatEntry?.[0] as UserStats['favoriteFormat'] ?? null,
     favoriteCommander,
     formats,

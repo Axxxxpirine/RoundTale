@@ -34,6 +34,7 @@ function applyConsent(info: AdsConsentInfo) {
  * ("To get test ads on this device") and can change after reinstalling the app.
  */
 const TEST_DEVICE_IDS = [
+  ...(process.env.EXPO_PUBLIC_ADMOB_TEST_DEVICE_IDS ?? '').split(',').map((id) => id.trim()).filter(Boolean),
   'db9f2d0724994c09fa7600aba8046b41', // Joey's iPhone 15 Pro Max, TestFlight install
   '3a88a21d09b0aa4925896798c9e14c71', // Same iPhone, development-signed install from Xcode
   '0c8c52520be9d96fc5eb2456f3fbc9e3', // Same iPhone, App Store install (1.0.1)
@@ -41,11 +42,11 @@ const TEST_DEVICE_IDS = [
 
 async function initializeSdk() {
   if (!initialized) {
-    await mobileAds().setRequestConfiguration({ testDeviceIdentifiers: TEST_DEVICE_IDS }).catch(() => undefined);
+    await mobileAds().setRequestConfiguration({ testDeviceIdentifiers: TEST_DEVICE_IDS });
     await mobileAds().initialize();
     initialized = true;
   }
-  useMonetizationStore.getState().setAdsReady(true);
+  if (!useMonetizationStore.getState().adsRemoved) useMonetizationStore.getState().setAdsReady(true);
 }
 
 /**
@@ -54,7 +55,10 @@ async function initializeSdk() {
  */
 export function startAds(): Promise<void> {
   if (Platform.OS !== 'ios' || !BANNER_UNIT_ID) return Promise.resolve();
-  if (useMonetizationStore.getState().adsRemoved) return Promise.resolve();
+  if (useMonetizationStore.getState().adsReady) return Promise.resolve();
+  if (useMonetizationStore.getState().adsRemoved) {
+    return AdsConsent.getConsentInfo().then((info) => { applyConsent(info); }).catch(() => undefined);
+  }
   if (starting) return starting;
   starting = (async () => {
     let canRequestAds = false;
@@ -72,7 +76,9 @@ export function startAds(): Promise<void> {
 
 /** Lets people change their ad privacy choices (required by UMP where consent applies). */
 export async function showAdPrivacyOptions(): Promise<void> {
+  if (starting) await starting;
   const info = await AdsConsent.showPrivacyOptionsForm();
+  useMonetizationStore.getState().setAdsReady(false);
   if (applyConsent(info)) {
     if (!useMonetizationStore.getState().adsRemoved) await initializeSdk();
   } else {

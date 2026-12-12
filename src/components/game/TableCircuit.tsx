@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 
 import { formatDuration, getElapsedMs } from '@/domain/gameMath';
 import { getCommanderDisplayName } from '@/domain/commanders';
+import { initialOf } from '@/domain/initial';
 import type { Game, GameParticipant } from '@/domain/types';
 import { useTheme } from '@/theme/useTheme';
 
@@ -13,7 +14,7 @@ function initials(displayName: string) {
     .trim()
     .split(/\s+/)
     .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase())
+    .map((part) => initialOf(part, ''))
     .join('');
 }
 

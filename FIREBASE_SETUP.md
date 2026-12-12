@@ -102,15 +102,21 @@ After enforcement, a build without a valid token (older builds, Release simulato
 
 - Firestore denies access by default; `tests/emulator/firestore.rules.test.cjs` replays every batch the app writes and the matching abuse.
 - Profiles hold public fields only (handle, display name, language). A handle is reserved in `handles/{handle}` in the same batch as the profile, so two accounts can never share one.
-- Friendship exists only after the recipient accepts a request; a refused request cannot be sent again for 30 days.
+- Friendship exists only after the recipient accepts a request; a refused request cannot be sent again for 30 days. Blocking removes both friendship records atomically. The owner alone can read their block list.
 - A game is readable by the accounts in `memberIds`, which the organizer writes; the app only lists games where the account also has a seat. Invitations go to friends only, and only the invitee can accept one.
 - Only the organizer edits game facts. A correction bumps `revision` by one and writes its `revisions/{n}` entry and notices in the same batch.
-- Each confirmed player rates once. The score is stored in `games/{id}/ratings/{uid}`, readable by its author only; the game keeps `ratingCount` and `ratingSum`, which every member can read, and the app shows the average from two ratings. With two or three ratings, a player can therefore deduce another's score.
+- Each confirmed player rates once. The score is stored in `games/{id}/ratings/{uid}`, readable by its author only; the game keeps `ratingCount` and `ratingSum`, which every member can read, and the app shows the average from two ratings. The first rating can be recovered from the sum and a later score can sometimes be inferred from changes to that sum.
 - Notices are written by the player whose action they announce, and only as part of that action (a friend request, an invitation, a correction).
 - Account deletion runs in the app after a fresh sign-in: the Sign in with Apple token revocation, then a permanent `deletedAccounts/{uid}` marker (only the marker lets the account remove its ratings, refused requests and games, anonymize its seats or clear its name from corrections, and it can never rate or send a request again), then ratings, games (handed to the first accepted player or deleted when nobody else confirmed them, otherwise left with an anonymous seat), friendships, requests, guests and notices, and last the profile with its handle and the Firebase account. The profile goes last so an interrupted deletion can still be resumed from the app; each step can be retried.
 - A handle is released only together with its profile (profile deleted or handle changed in the same batch).
-- Game writes are checked in depth: commanders (at most two per seat, `https://` images only), the result, the live tracker (at most eight players and forty history entries) and timestamps. Every member listed in `memberIds` must hold a seat as organizer, pending or accepted player: a player who declined or left can never be added back silently.
+- Game writes are checked in depth: commanders (at most two per seat, image URLs restricted to `https://cards.scryfall.io/`), the result, the live tracker (at most eight players and forty history entries) and timestamps. Every member listed in `memberIds` must hold a seat as organizer, pending or accepted player: a player who declined or left can never be added back silently.
 - Guests remain private records owned by their creator and never receive app access or statistics.
+
+### Upgrade to 1.1
+
+Deploy the three collection-group indexes in `firestore.indexes.json` and wait for them to finish building. Deploy and verify `firestore.rules` before distributing the new client. Check both 1.0.3 and 1.1 against the updated rules. Account deletion queries the caller’s seats, ratings and corrections even when they previously declined a game or removed it from history. It must complete online. The app can resume an interrupted deletion on the next sign-in.
+
+User-scoped writes cannot rewrite other users’ notifications, block lists or technical seat references. Run the administrative repair after legacy deletions and as part of ongoing deletion handling. With authorized Admin credentials and the project selected in `.firebaserc`, run `node scripts/cleanup-deleted-accounts.cjs --project PROJECT_ID` to inspect counts without writes. The scan can consume significant reads. Review the counts and quota first. Only an explicitly approved run should add `--apply --confirm-project PROJECT_ID`. The script checks the deletion marker and absence of both the Auth user and public profile. It preserves shared results and aggregate ratings. Exit code 2 indicates items needing manual review. Repeat the dry run to verify the result.
 
 ### Spark plan limits
 

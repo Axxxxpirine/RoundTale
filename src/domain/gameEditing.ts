@@ -7,6 +7,27 @@ function sameResult(left: Game['result'], right: Game['result']): boolean {
   return left?.type === right?.type && left?.winnerParticipantId === right?.winnerParticipantId;
 }
 
+export function editDurationMs(originalMs: number, minutes: number): number {
+  // A timer can have stopped between two minute marks, or run for less than a minute.
+  return minutes === Math.max(1, Math.round(originalMs / 60_000)) ? originalMs : minutes * 60_000;
+}
+
+export function editedEndTime(game: Game, playedAt: number, durationMs: number): number {
+  const wallTime = (game.endedAt ?? game.playedAt) - game.playedAt;
+  const pauses = Math.max(0, wallTime - game.accumulatedDurationMs);
+  return playedAt + durationMs + pauses;
+}
+
+export function isEditResultValid(game: Game, participants: GameParticipant[], result: Game['result']) {
+  if (!result) return false;
+  // Detaching a shared game must not erase or invalidate an existing win. A new
+  // winner, however, must be eligible and the old seat must still exist.
+  if (result.type === 'winner' && sameResult(game.result, result)) {
+    return participants.some((participant) => participant.id === result.winnerParticipantId);
+  }
+  return isGameResultValid({ ...game, participants }, result);
+}
+
 function participantFacts(participants: GameParticipant[]) {
   return participants.map(({ id, kind, displayName, userId, response }) => ({ id, kind, displayName, userId, response }));
 }
@@ -33,7 +54,12 @@ export function getCorrectionFields(game: Game, input: EditGameInput): GameCorre
 
 export function applyGameEdit(game: Game, input: EditGameInput, correctedAt = Date.now()): Game | null {
   if (game.status !== 'completed' || input.participants.length < 2 || input.participants.length > 8) return null;
-  if (input.playedAt > correctedAt || input.durationMs < 60_000 || input.durationMs > 86_400_000) return null;
+  if (!Number.isFinite(input.playedAt) || input.playedAt > correctedAt || !Number.isFinite(input.durationMs)) return null;
+  const changedDuration = input.durationMs !== game.accumulatedDurationMs;
+  if (changedDuration && (input.durationMs < 60_000 || input.durationMs > 86_400_000)) return null;
+  const changedTime = changedDuration || input.playedAt !== game.playedAt;
+  const endedAt = changedTime ? editedEndTime(game, input.playedAt, input.durationMs) : game.endedAt;
+  if (changedTime && endedAt !== null && endedAt > correctedAt) return null;
   if (!input.participants.some((participant) => participant.userId === game.organizerId && participant.response === 'organizer')) return null;
   const participants = input.participants.map((participant, seat) => ({
     ...participant,
@@ -41,8 +67,7 @@ export function applyGameEdit(game: Game, input: EditGameInput, correctedAt = Da
     commanders: normalizeCommanders(input.format, participant.commanders),
   }));
   const normalizedInput = { ...input, participants };
-  const candidate = { ...game, participants };
-  if (!isGameResultValid(candidate, input.result)) return null;
+  if (!isEditResultValid(game, participants, input.result)) return null;
   const fields = getCorrectionFields(game, normalizedInput);
   if (fields.length === 0) return game;
   const revision = game.revision + 1;
@@ -52,8 +77,8 @@ export function applyGameEdit(game: Game, input: EditGameInput, correctedAt = Da
     customFormatName: input.format === 'other' ? input.customFormatName : null,
     participants,
     playedAt: input.playedAt,
-    startedAt: input.playedAt,
-    endedAt: input.playedAt + input.durationMs,
+    startedAt: game.playedAt === input.playedAt ? game.startedAt : input.playedAt,
+    endedAt,
     accumulatedDurationMs: input.durationMs,
     result: input.result,
     corrections: [

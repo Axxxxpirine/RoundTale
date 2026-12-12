@@ -6,7 +6,7 @@ export function SectionHeader({ title, action }: { title: string; action?: React
   const theme = useTheme();
   return (
     <View style={styles.row}>
-      <Text accessibilityRole="header" maxFontSizeMultiplier={1.6} numberOfLines={2} style={[styles.title, { color: theme.colors.text }]}>{title}</Text>
+      <Text accessibilityRole="header" maxFontSizeMultiplier={1.6} style={[styles.title, { color: theme.colors.text }]}>{title}</Text>
       {action}
     </View>
   );

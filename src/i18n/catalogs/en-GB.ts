@@ -10,7 +10,7 @@ export const enGBDiff: DeepPartial<Catalog> = {
   },
   tracker: { readOnly: 'Read-only counters · the organiser controls the table.' },
   settings: {
-    deleteBody: 'Your profile, friends and private data will be deleted. Your shared game entries will be anonymised. This cannot be undone.',
+    adsBody: 'RoundTale requests non-personalised ads. A one-time purchase removes the banner everywhere.',
   },
   participants: { organizer: 'Organiser' },
 };

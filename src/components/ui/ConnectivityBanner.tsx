@@ -2,6 +2,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 
+import { usePageLayout } from './layout';
 import { AppIcon } from './AppIcon';
 import { useTheme } from '@/theme/useTheme';
 
@@ -9,6 +10,7 @@ export function ConnectivityBanner({ offline }: { offline: boolean }) {
   const { t } = useTranslation();
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  const { windowTop } = usePageLayout();
 
   if (!offline) return null;
 
@@ -17,7 +19,7 @@ export function ConnectivityBanner({ offline }: { offline: boolean }) {
       accessibilityLiveRegion="assertive"
       accessibilityRole="alert"
       pointerEvents="none"
-      style={[styles.root, { paddingTop: insets.top + 8, backgroundColor: theme.colors.text }]}
+      style={[styles.root, { paddingTop: insets.top + windowTop + 8, backgroundColor: theme.colors.text }]}
     >
       <AppIcon name="offline" size={18} color={theme.colors.background} />
       <Text maxFontSizeMultiplier={1.5} style={[styles.label, { color: theme.colors.background }]}>{t('common.offline')}</Text>

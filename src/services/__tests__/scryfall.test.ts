@@ -5,7 +5,7 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
   setItem: jest.fn((key: string, value: string) => { mockStorage.set(key, value); return Promise.resolve(); }),
 }));
 
-import { resetScryfallMemoryCacheForTests, searchCommanders } from '../scryfall';
+import { cachedPairingRules, resetScryfallMemoryCacheForTests, searchCommanders } from '../scryfall';
 
 const oracleName = "Atraxa, Praetors' Voice";
 const frenchCard = {
@@ -147,6 +147,8 @@ describe('Scryfall commander search', () => {
 
     for (const [url] of (globalThis.fetch as jest.Mock).mock.calls) {
       expect(String(url)).toContain('legal%3Abrawl');
+      expect(String(url)).toContain('is%3Abrawler');
+      expect(String(url)).not.toContain('is%3Acommander');
       expect(new URL(String(url)).searchParams.get('q')).toContain('name:"kellan \\"the kid\\""');
     }
   });
@@ -205,5 +207,26 @@ describe('Scryfall commander search', () => {
 
     expect(result).toMatchObject({ source: 'cache', stale: true });
     expect(result.commanders).toEqual([cachedCommander]);
+  });
+
+  test('recognizes Commander pairing metadata without adding it to the shared game', async () => {
+    const card = { ...englishCard, type_line: 'Legendary Creature — Human', oracle_text: 'Partner (Reminder)' };
+    (globalThis.fetch as jest.Mock).mockResolvedValue(response([card]));
+    const result = await searchCommanders('Two', 'commander', undefined, false);
+    expect(cachedPairingRules(card.oracle_id)).toEqual(['partner']);
+    expect(result.commanders[0]).not.toHaveProperty('pairing');
+    resetScryfallMemoryCacheForTests();
+    await searchCommanders('Two', 'commander', undefined, false);
+    expect(cachedPairingRules(card.oracle_id)).toEqual(['partner']);
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  test('does not return a late response after a search has been cancelled', async () => {
+    const controller = new AbortController();
+    (globalThis.fetch as jest.Mock).mockImplementation(async () => {
+      controller.abort();
+      return response([englishCard]);
+    });
+    await expect(searchCommanders('Two', 'commander', controller.signal, false)).rejects.toMatchObject({ name: 'AbortError' });
   });
 });

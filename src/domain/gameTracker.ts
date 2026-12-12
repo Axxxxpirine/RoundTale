@@ -25,10 +25,18 @@ function appendHistory(state: GameTrackerState, entry: GameTrackerHistoryEntry):
   return { ...state, history: [...state.history, entry].slice(-HISTORY_LIMIT) };
 }
 
-export function getStartingLife(format: Game['format']): number {
+export function getStartingLife(format: Game['format'], participantCount = 2): number {
   if (format === 'commander') return 40;
-  if (format === 'brawl') return 25;
+  // Magic Comprehensive Rules 903.12f, based on the initial table, not remaining players.
+  if (format === 'brawl') return participantCount > 2 ? 30 : 25;
   return 20;
+}
+
+export function parseLifeInput(text: string): number | null {
+  const draft = text.trim().replace(/^−/, '-');
+  if (!/^[+-]?\d+$/.test(draft)) return null;
+  const value = Number(draft);
+  return value >= LIFE_MIN && value <= VALUE_MAX ? value : null;
 }
 
 export function getCommanderSourceId(participantId: string, commanderId?: string): string {
@@ -103,7 +111,7 @@ export function normalizeGameTracker(game: Omit<Game, 'tracker'> & { tracker?: u
     : undefined;
   const startingLife = typeof candidate?.startingLife === 'number' && Number.isFinite(candidate.startingLife)
     ? clamp(candidate.startingLife, 1)
-    : getStartingLife(game.format);
+    : getStartingLife(game.format, game.participants.length);
   const candidatePlayers = candidate?.players && typeof candidate.players === 'object'
     ? candidate.players
     : {};
@@ -199,18 +207,22 @@ export function adjustCommanderDamage(
   participantId: string,
   sourceId: string,
   delta: number,
+  affectsLife = true,
 ): GameTrackerState {
   const player = state.players[participantId];
   if (!player) return state;
   const current = player.commanderDamage[sourceId] ?? 0;
   const appliedDelta = clamp(current + delta) - current;
   if (appliedDelta === 0) return state;
+  // Infect and other card effects can leave the life total unchanged. Record the
+  // actual change so that undo also works at the lower and upper display bounds.
+  const life = affectsLife ? clamp(player.life - appliedDelta, LIFE_MIN) : player.life;
   const changed = updatePlayer(state, participantId, (value) => ({
     ...value,
-    life: clamp(value.life - appliedDelta, LIFE_MIN),
+    life,
     commanderDamage: { ...value.commanderDamage, [sourceId]: current + appliedDelta },
   }));
-  return appendHistory(changed, { id: eventId(), kind: 'commanderDamage', participantId, sourceId, delta: appliedDelta, at: Date.now() });
+  return appendHistory(changed, { id: eventId(), kind: 'commanderDamage', participantId, sourceId, delta: appliedDelta, lifeDelta: life - player.life, at: Date.now() });
 }
 
 export function setTableMarker(
@@ -220,10 +232,9 @@ export function setTableMarker(
 ): GameTrackerState {
   const nextOwnerId = participantId && state.players[participantId] ? participantId : null;
   const previousOwnerId = state.markers[marker];
-  const toggledOwnerId = previousOwnerId === nextOwnerId ? null : nextOwnerId;
-  if (previousOwnerId === toggledOwnerId) return state;
-  const changed = { ...state, markers: { ...state.markers, [marker]: toggledOwnerId } };
-  return appendHistory(changed, { id: eventId(), kind: 'marker', marker, previousOwnerId, nextOwnerId: toggledOwnerId, at: Date.now() });
+  if (previousOwnerId === nextOwnerId) return state;
+  const changed = { ...state, markers: { ...state.markers, [marker]: nextOwnerId } };
+  return appendHistory(changed, { id: eventId(), kind: 'marker', marker, previousOwnerId, nextOwnerId, at: Date.now() });
 }
 
 export function toggleCityBlessing(state: GameTrackerState, participantId: string): GameTrackerState {
@@ -237,10 +248,9 @@ export function toggleCityBlessing(state: GameTrackerState, participantId: strin
 
 export function setDayNight(state: GameTrackerState, nextState: DayNightState): GameTrackerState {
   const previousState = state.markers.dayNight;
-  const toggledState = previousState === nextState ? null : nextState;
-  if (previousState === toggledState) return state;
-  const changed = { ...state, markers: { ...state.markers, dayNight: toggledState } };
-  return appendHistory(changed, { id: eventId(), kind: 'dayNight', previousState, nextState: toggledState, at: Date.now() });
+  if (previousState === nextState) return state;
+  const changed = { ...state, markers: { ...state.markers, dayNight: nextState } };
+  return appendHistory(changed, { id: eventId(), kind: 'dayNight', previousState, nextState, at: Date.now() });
 }
 
 export function undoTrackerAction(state: GameTrackerState): GameTrackerState {
@@ -265,7 +275,7 @@ export function undoTrackerAction(state: GameTrackerState): GameTrackerState {
   if (entry.kind === 'commanderDamage') {
     return updatePlayer(base, entry.participantId, (player) => ({
       ...player,
-      life: clamp(player.life + entry.delta, LIFE_MIN),
+      life: clamp(player.life - (entry.lifeDelta ?? -entry.delta), LIFE_MIN),
       commanderDamage: setOrRemove(player.commanderDamage, entry.sourceId, clamp((player.commanderDamage[entry.sourceId] ?? 0) - entry.delta)),
     }));
   }

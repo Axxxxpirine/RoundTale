@@ -172,6 +172,7 @@ env:
       text: "4/5"
     direction: DOWN
 - tapOn: "4/5"
+- tapOn: "Envoyer ma note"
 - extendedWaitUntil:
     visible: "Note envoyée : 4 sur 5. Elle ne peut plus être modifiée."
     timeout: 10000
@@ -192,8 +193,9 @@ env:
       text: "5/5"
     direction: DOWN
 - tapOn: "5/5"
+- tapOn: "Envoyer ma note"
 - extendedWaitUntil:
-    visible: "4.5/5 · 2 notes"
+    visible: "4,5/5 · 2 notes"
     timeout: 15000
 - openLink: "magicscorebook://"
 - repeat:

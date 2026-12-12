@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
+import { commanderPairingRules, safeCommanderImageUri } from '@/domain/commanders';
 import type { CommanderRef, GameFormat } from '@/domain/types';
 
 // v3 dropped the Universes Beyond images that v2 entries may still hold.
@@ -15,12 +16,16 @@ interface ScryfallCard {
   lang?: string;
   name?: string;
   printed_name?: string | null;
+  oracle_text?: string;
+  type_line?: string;
   image_uris?: { small?: string; normal?: string };
   promo_types?: string[];
   security_stamp?: string;
   card_faces?: Array<{
     name?: string;
     printed_name?: string | null;
+    oracle_text?: string;
+    type_line?: string;
     image_uris?: { small?: string; normal?: string };
   }>;
 }
@@ -28,6 +33,8 @@ interface ScryfallCard {
 interface CacheEntry {
   cachedAt: number;
   commanders: CommanderRef[];
+  /** Pairing metadata is local to search. Do not put it in shared game snapshots. */
+  pairing?: Record<string, string[]>;
 }
 
 interface StoredCache {
@@ -48,7 +55,18 @@ let lastRequestAt = 0;
 
 /** English-only results lack French names, so they never answer a bilingual search (and the reverse). */
 function cacheKey(query: string, format: GameFormat, includeFrench: boolean) {
-  return includeFrench ? `${format}:${query}` : `${format}:en:${query}`;
+  // Prior Brawl searches excluded eligible planeswalkers. Bypass those cached results.
+  const scope = format === 'brawl' ? 'brawler' : format;
+  return includeFrench ? `${scope}:${query}` : `${scope}:en:${query}`;
+}
+
+export function cachedPairingRules(id: string): string[] | undefined {
+  for (const entry of memoryCache.values()) {
+    const rules = entry.pairing?.[id];
+    if (Array.isArray(rules) && rules.every((rule) => typeof rule === 'string')) return rules;
+  }
+  // A legacy selection may lack this information. Leave the choice to the table.
+  return undefined;
 }
 
 function quotedName(query: string) {
@@ -56,8 +74,8 @@ function quotedName(query: string) {
 }
 
 function commanderQuery(query: string, format: GameFormat, language: 'fr' | 'en') {
-  const legality = format === 'brawl' ? ' legal:brawl' : '';
-  return `lang:${language} name:${quotedName(query)} is:commander game:paper${legality}`;
+  const filter = format === 'brawl' ? 'is:brawler legal:brawl' : 'is:commander';
+  return `lang:${language} name:${quotedName(query)} ${filter} game:paper`;
 }
 
 function safeImageUri(card: ScryfallCard): string | null {
@@ -65,7 +83,7 @@ function safeImageUri(card: ScryfallCard): string | null {
     ?? card.image_uris?.normal
     ?? card.card_faces?.[0]?.image_uris?.small
     ?? card.card_faces?.[0]?.image_uris?.normal;
-  return uri?.startsWith('https://') ? uri : null;
+  return safeCommanderImageUri(uri);
 }
 
 /**
@@ -158,8 +176,8 @@ async function abortableDelay(delayMs: number, signal?: AbortSignal) {
   });
 }
 
-async function remember(key: string, commanders: CommanderRef[]) {
-  memoryCache.set(key, { cachedAt: Date.now(), commanders });
+async function remember(key: string, commanders: CommanderRef[], pairing: Record<string, string[]>) {
+  memoryCache.set(key, { cachedAt: Date.now(), commanders, pairing });
   await persistCache();
 }
 
@@ -225,13 +243,23 @@ export async function searchCommanders(
     // supplement cards that have never received a French paper printing.
     const frenchCards = includeFrench ? await fetchCommanderCards(query, format, 'fr', signal) : [];
     const englishCards = await fetchCommanderCards(query, format, 'en', signal);
+    if (signal?.aborted) throw abortError();
     const byOracleId = new Map<string, CommanderRef>();
+    const pairing: Record<string, string[]> = {};
     for (const card of [...frenchCards, ...englishCards]) {
       const commander = toCommander(card);
-      if (commander && !byOracleId.has(commander.id)) byOracleId.set(commander.id, commander);
+      if (!commander) continue;
+      if (!byOracleId.has(commander.id)) byOracleId.set(commander.id, commander);
+      const front = card.card_faces?.[0] ?? card;
+      if (typeof front.type_line === 'string' && typeof front.oracle_text === 'string') {
+        pairing[commander.id] = commanderPairingRules(front.type_line, front.oracle_text);
+      }
     }
-    const commanders = [...byOracleId.values()].slice(0, 12);
-    await remember(key, commanders);
+    const exact = (card: CommanderRef) => Number([card.name, card.oracleName].some((name) => name?.toLocaleLowerCase('en-US') === query));
+    const commanders = [...byOracleId.values()].sort((left, right) => exact(right) - exact(left)).slice(0, 12);
+    const selectedRules = Object.fromEntries(commanders.flatMap(({ id }) => pairing[id] ? [[id, pairing[id]]] : []));
+    await remember(key, commanders, selectedRules);
+    if (signal?.aborted) throw abortError();
     return { commanders, source: 'network', stale: false };
   } catch (error) {
     if (error instanceof Error && error.name === 'AbortError') throw error;

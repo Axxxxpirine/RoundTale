@@ -64,3 +64,10 @@ test('zero takes the plural in Brazilian Portuguese and keeps the singular in Fr
   expect(i18n.t('games.showResults', { count: 0 })).toBe('Afficher 0 partie');
   expect(i18n.t('games.ratingHidden', { count: 0 })).toBe('0 note · moyenne masquée');
 });
+
+test('translations preserve all interpolation variables', () => {
+  const tokens = (catalog: Tree) => Object.fromEntries(flattenEntries(catalog)
+    .map(([key, value]) => [key, (value.match(/{{[^{}]+}}/g) ?? []).sort()]));
+  const expected = tokens(frFR);
+  for (const locale of APP_LOCALES) expect(tokens(CATALOGS[locale])).toEqual(expected);
+});

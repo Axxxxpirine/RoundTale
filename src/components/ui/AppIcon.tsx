@@ -20,6 +20,7 @@ const symbols = {
   person: { ios: 'person.fill', android: 'person', web: 'person' },
   personAdd: { ios: 'person.badge.plus', android: 'person_add', web: 'person_add' },
   personRemove: { ios: 'person.badge.minus', android: 'person_remove', web: 'person_remove' },
+  more: { ios: 'ellipsis.circle', android: 'more_horiz', web: 'more_horiz' },
   close: { ios: 'xmark', android: 'close', web: 'close' },
   closeCircle: { ios: 'xmark.circle.fill', android: 'cancel', web: 'cancel' },
   check: { ios: 'checkmark', android: 'check', web: 'check' },
@@ -49,6 +50,7 @@ const symbols = {
   heart: { ios: 'heart.fill', android: 'favorite', web: 'favorite' },
   warning: { ios: 'exclamationmark.triangle.fill', android: 'warning', web: 'warning' },
   edit: { ios: 'pencil', android: 'edit', web: 'edit' },
+  rotate: { ios: 'rotate.right', android: 'rotate_right', web: 'rotate_right' },
   reset: { ios: 'arrow.counterclockwise', android: 'restart_alt', web: 'restart_alt' },
 } satisfies Record<string, SymbolViewProps['name']>;
 
