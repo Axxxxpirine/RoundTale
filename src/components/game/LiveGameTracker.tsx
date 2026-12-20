@@ -27,56 +27,18 @@ import { useAppStore } from '@/store/useAppStore';
 import { useTheme } from '@/theme/useTheme';
 import { AppIcon } from '@/components/ui/AppIcon';
 
+import { DuelTable } from './DuelTable';
+import { LifeAdjustButton } from './LifeAdjustButton';
 import { cardGap, trackerLayout } from './trackerLayout';
 import { ElapsedText } from './useElapsed';
 
 interface LiveGameTrackerProps {
   game: Game;
   editable: boolean;
+  duel?: boolean;
 }
 
 const COUNTERS: PlayerCounterKind[] = ['poison', 'energy', 'experience'];
-
-function LifeAdjustButton({
-  name,
-  life,
-  delta,
-  large,
-  disabled,
-  onAdjust,
-}: {
-  name: string;
-  life: number;
-  delta: -1 | 1;
-  large: boolean;
-  disabled: boolean;
-  onAdjust: (delta: number) => void;
-}) {
-  const theme = useTheme();
-  const { t } = useTranslation();
-  const held = useRef(false);
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`${name}, ${delta < 0 ? t('tracker.decreaseLife') : t('tracker.increaseLife')}`}
-      accessibilityValue={{ text: `${life} · ${t('tracker.life')}` }}
-      accessibilityHint={t('tracker.holdForTen')}
-      accessibilityState={{ disabled }}
-      disabled={disabled}
-      delayLongPress={420}
-      onPressIn={() => { held.current = false; }}
-      onLongPress={() => { held.current = true; onAdjust(delta * 10); }}
-      onPress={() => { if (!held.current) onAdjust(delta); }}
-      style={({ pressed }) => [
-        styles.lifeAdjust,
-        { backgroundColor: pressed ? theme.colors.atlas : theme.colors.surface },
-        disabled && styles.disabled,
-      ]}
-    >
-      <AppIcon name={delta < 0 ? 'subtract' : 'add'} size={large ? 32 : 26} color={theme.colors.text} />
-    </Pressable>
-  );
-}
 
 function CounterStepper({
   player,
@@ -115,7 +77,7 @@ function CounterStepper({
   );
 }
 
-export function LiveGameTracker({ game, editable }: LiveGameTrackerProps) {
+export function LiveGameTracker({ game, editable, duel = false }: LiveGameTrackerProps) {
   useKeepAwake('magic-scorebook-live-game', { suppressDeactivateWarnings: true });
   const { t, i18n } = useTranslation();
   const theme = useTheme();
@@ -128,6 +90,7 @@ export function LiveGameTracker({ game, editable }: LiveGameTrackerProps) {
   const toggleCard = (id: string) => setFlipped((current) => current.includes(id)
     ? current.filter((item) => item !== id)
     : [...current, id]);
+  const [topRotated, setTopRotated] = useState(true);
   const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null);
   const [lifeEditorPlayerId, setLifeEditorPlayerId] = useState<string | null>(null);
   const [lifeDraft, setLifeDraft] = useState('');
@@ -234,7 +197,18 @@ export function LiveGameTracker({ game, editable }: LiveGameTrackerProps) {
     </KeyboardAvoidingView>
   );
 
-  return (
+  const table = duel ? (
+    <DuelTable
+      game={game}
+      editable={editable}
+      names={tableNames}
+      topRotated={topRotated}
+      onRotate={() => setTopRotated((value) => !value)}
+      onOpenCounters={setSelectedPlayerId}
+      onEditLife={openLifeEditor}
+      onReset={confirmReset}
+    />
+  ) : (
     <View style={styles.root}>
       <View style={[styles.summary, wideSummary && styles.summaryWide, { backgroundColor: theme.colors.surface }]}>
         <View style={[styles.summaryTop, wideSummary && styles.summaryTopWide]}>
@@ -343,10 +317,16 @@ export function LiveGameTracker({ game, editable }: LiveGameTrackerProps) {
           );
         })}
       </View>
+    </View>
+  );
 
+  return (
+    <>
+      {table}
       <Modal animationType="slide" transparent={Platform.OS === 'android'} presentationStyle={Platform.OS === 'ios' ? 'pageSheet' : 'overFullScreen'} visible={selectedParticipant !== null} onRequestClose={closeSheet}>
         <View style={[styles.sheetHost, Platform.OS === 'android' && { backgroundColor: theme.colors.scrim }]}>
         <SafeAreaView style={[Platform.OS === 'android' ? styles.androidSheet : styles.modalSafe, { backgroundColor: theme.colors.background }]}>
+          <View style={[styles.modalSafe, duel && topRotated && selectedParticipant?.userId !== game.organizerId && styles.rotated]}>
           <View style={[styles.modalHeader, { borderBottomColor: theme.colors.line }]}>
             <View style={styles.modalTitleBlock}>
               <Text maxFontSizeMultiplier={1.45} numberOfLines={1} style={[styles.modalTitle, { color: theme.colors.text }]}>{playerName(selectedPlayerId)}</Text>
@@ -415,6 +395,7 @@ export function LiveGameTracker({ game, editable }: LiveGameTrackerProps) {
               </View>
             </ScrollView>
           ) : null}
+          </View>
         </SafeAreaView>
         </View>
         {/* iOS presents one modal per view controller: over the counters sheet, the life
@@ -425,7 +406,7 @@ export function LiveGameTracker({ game, editable }: LiveGameTrackerProps) {
       <Modal animationType="fade" transparent visible={selectedPlayerId === null && lifeEditorPlayerId !== null} onRequestClose={() => setLifeEditorPlayerId(null)}>
         {lifeEditorDialog}
       </Modal>
-    </View>
+    </>
   );
 }
 
@@ -469,7 +450,6 @@ const styles = StyleSheet.create({
   lifeCaption: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   lifeLabel: { fontSize: 11, fontWeight: '600' },
   lifeActions: { flexDirection: 'row', borderTopWidth: StyleSheet.hairlineWidth, borderBottomWidth: StyleSheet.hairlineWidth },
-  lifeAdjust: { flex: 1, minHeight: 52, alignItems: 'center', justifyContent: 'center' },
   lifeActionDivider: { width: StyleSheet.hairlineWidth, marginVertical: 9 },
   counterSummary: { minHeight: 55, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 8 },
   counterSummaryCopy: { flex: 1, minWidth: 0 },

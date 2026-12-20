@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Stack, router, useIsFocused } from 'expo-router';
 import { Alert, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 
 import { LiveGameTracker } from '@/components/game/LiveGameTracker';
@@ -64,7 +65,7 @@ export function GameDetail({ id, embedded = false }: { id: string; embedded?: bo
 
   if (!game) {
     if (embedded) return null;
-    return <Screen topInset={false}><Stack.Screen options={{ title: t('games.title'), headerLeft: () => <NavigationBackButton fallback="/(tabs)/games" /> }} /><EmptyState title={t('games.empty')} /></Screen>;
+    return <Screen topInset={false}><Stack.Screen options={{ headerShown: true, title: t('games.title'), headerLeft: () => <NavigationBackButton fallback="/(tabs)/games" /> }} /><EmptyState title={t('games.empty')} /></Screen>;
   }
 
   const names = tableDisplayNames(game.participants);
@@ -121,13 +122,23 @@ export function GameDetail({ id, embedded = false }: { id: string; embedded?: bo
     { text: t('live.submitRating'), onPress: () => void submitOwnRating(score) },
   ]);
 
+  // Keep the invitation and its actions visible until the player responds.
+  if (isActive && game.participants.length === 2 && !pendingInvite && !embedded) {
+    return (
+      <SafeAreaView style={{ flex: 1, backgroundColor: theme.colors.background }}>
+        <Stack.Screen options={{ headerShown: false }} />
+        <LiveGameTracker key={game.id} game={game} editable={isOrganizer} duel />
+      </SafeAreaView>
+    );
+  }
+
   return (
     <Screen embedded={embedded} topInset={false} size={isActive ? 'table' : 'reading'}>
       {embedded ? (
         <Text accessibilityRole="header" style={[styles.detailTitle, { color: theme.colors.text }]}>
           {formatTitle}
         </Text>
-      ) : <Stack.Screen options={{ title: formatTitle, headerLeft: () => <NavigationBackButton fallback="/(tabs)/games" /> }} />}
+      ) : <Stack.Screen options={{ headerShown: true, title: formatTitle, headerLeft: () => <NavigationBackButton fallback="/(tabs)/games" /> }} />}
       {correctionError && hasCorrections ? (
         <View accessibilityRole="alert">
           <Text style={{ color: theme.colors.error }}>{t('common.syncError')}</Text>
