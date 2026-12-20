@@ -92,11 +92,9 @@ env:
 - pressKey: Enter
 - tapOn:
     id: new-game-submit
-- scrollUntilVisible:
-    element:
-      text: "Pause"
-    direction: DOWN
+- tapOn: "Options de la partie"
 - tapOn: "Pause"
+- tapOn: "Options de la partie"
 - assertVisible: "Reprendre"
 - tapOn: "Reprendre"
 - assertVisible: "Terminer"

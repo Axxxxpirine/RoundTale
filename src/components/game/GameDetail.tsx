@@ -31,8 +31,6 @@ export function GameDetail({ id, embedded = false }: { id: string; embedded?: bo
   const game = useAppStore((state) => state.games.find((item) => item.id === id));
   const pendingCreation = useAppStore((state) => state.pendingGames[id]);
   const user = useAppStore((state) => state.user);
-  const pause = useAppStore((state) => state.pauseGame);
-  const resume = useAppStore((state) => state.resumeGame);
   const respondGameInvite = useAppStore((state) => state.respondGameInvite);
   const rate = useAppStore((state) => state.rateGame);
   const detach = useAppStore((state) => state.detachGame);
@@ -123,11 +121,11 @@ export function GameDetail({ id, embedded = false }: { id: string; embedded?: bo
   ]);
 
   // Keep the invitation and its actions visible until the player responds.
-  if (isActive && game.participants.length === 2 && !pendingInvite && !embedded) {
+  if (isActive && !pendingInvite && !embedded) {
     return (
       <SafeAreaView style={{ flex: 1, backgroundColor: theme.colors.background }}>
         <Stack.Screen options={{ headerShown: false }} />
-        <LiveGameTracker key={game.id} game={game} editable={isOrganizer} duel />
+        <LiveGameTracker key={game.id} game={game} editable={isOrganizer} />
       </SafeAreaView>
     );
   }
@@ -157,22 +155,9 @@ export function GameDetail({ id, embedded = false }: { id: string; embedded?: bo
         </View>
       ) : null}
       {isActive ? (
-        <>
-          <LiveGameTracker game={game} editable={isOrganizer} />
-          {isOrganizer ? (
-            <View style={[styles.controlRow, styles.activeControls, largeText && styles.controlRowLarge]}>
-              <PrimaryButton
-                tone="secondary"
-                label={game.status === 'live' ? t('live.pause') : t('live.resume')}
-                icon={game.status === 'live' ? 'pause' : 'play'}
-                onPress={() => game.status === 'live' ? pause(game.id) : resume(game.id)}
-                compact
-                style={styles.control}
-              />
-              <PrimaryButton label={t('live.finish')} icon="flag" onPress={() => router.push(`/game/${game.id}/finish`)} compact style={styles.control} />
-            </View>
-          ) : null}
-        </>
+        <View style={styles.preview}>
+          <LiveGameTracker key={game.id} game={game} editable={false} preview />
+        </View>
       ) : (
         <View style={[styles.resultHero, { backgroundColor: theme.colors.atlas, borderColor: theme.colors.line }]}>
           {pendingCreation && (
@@ -280,9 +265,7 @@ const styles = StyleSheet.create({
   inviteActions: { marginTop: 16, flexDirection: 'row', gap: 12 },
   inviteActionsLarge: { flexDirection: 'column' },
   inviteError: { marginTop: 10, fontSize: 13, fontWeight: '600' },
-  controlRow: { flexDirection: 'row', gap: 12 },
-  activeControls: { marginTop: 12 },
-  controlRowLarge: { flexDirection: 'column' },
+  preview: { height: 500, marginTop: 12 },
   control: { flex: 1 },
   resultHero: { minHeight: 190, marginTop: 16, borderTopWidth: 1, borderBottomWidth: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 10 },
   syncStatus: { fontSize: 14, textAlign: 'center', fontWeight: '600' },

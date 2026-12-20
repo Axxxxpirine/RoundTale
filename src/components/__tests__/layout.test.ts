@@ -1,4 +1,4 @@
-import { cardGap, trackerLayout } from '../game/trackerLayout';
+import { swapSeats, trackerLayout } from '../game/trackerLayout';
 import { bannerLayout, pageLayout } from '../ui/layout';
 import { makeTheme } from '../../theme/tokens';
 
@@ -65,28 +65,35 @@ describe('theme contrast', () => {
 });
 
 describe('table layout', () => {
-  it('stacks two players in portrait and pairs them in landscape', () => {
-    expect(trackerLayout(680, 1133, 2, 1).columns).toBe(1);
-    expect(trackerLayout(1069, 744, 2, 1).columns).toBe(2);
+  it('uses both sides of the table with no empty seat', () => {
+    expect([2, 3, 4, 5, 6, 7, 8].map((players) => {
+      const { top, bottom } = trackerLayout(400, 780, players);
+      return [top, bottom];
+    })).toEqual([[1, 1], [2, 1], [2, 2], [3, 2], [3, 3], [4, 3], [4, 4]]);
   });
 
-  it('balances rows on wide screens and preserves phone controls', () => {
-    expect([2, 3, 4, 5, 6, 7, 8].map((count) => trackerLayout(1312, 1032, count, 1).columns))
-      .toEqual([2, 3, 2, 3, 3, 4, 4]);
-    expect(trackerLayout(320, 800, 4, 1)).toMatchObject({ columns: 2, cardWidth: 154, lifeSize: 52 });
-    expect(trackerLayout(350, 844, 4, 1.4).columns).toBe(1);
-    expect(trackerLayout(280, 568, 2, 1).columns).toBe(1);
+  it('uses the long edge for five or more players on a narrow phone', () => {
+    expect(trackerLayout(390, 756, 4).sideways).toBe(false);
+    expect(trackerLayout(390, 756, 5)).toMatchObject({ sideways: true, tableWidth: 756, tableHeight: 390 });
+    expect(trackerLayout(756, 390, 8).sideways).toBe(false);
+    expect(trackerLayout(744, 1069, 8).sideways).toBe(false);
   });
 
-  it('fits every row within the measured content, including intermediate window widths', () => {
-    for (const size of [280, 320, 353, 534, 600, 680, 756, 968, 1069, 1312]) {
-      for (const scale of [1, 1.4]) {
-        for (let players = 2; players <= 8; players++) {
-          const { columns, cardWidth } = trackerLayout(size, 1032, players, scale);
-          expect(columns * cardWidth + (columns - 1) * cardGap).toBeLessThanOrEqual(size);
-          expect(cardWidth).toBeGreaterThanOrEqual(154);
-        }
+  it('reserves the toolbar, both control rows and the life buttons inside the safe area', () => {
+    for (const [width, height] of [[375, 647], [647, 375], [390, 755], [744, 1069], [1312, 1032]] as const) {
+      for (let players = 2; players <= 8; players++) {
+        const layout = trackerLayout(width, height, players);
+        expect(layout.cardWidth).toBeGreaterThanOrEqual(154);
+        expect(layout.cardHeight - 2 * layout.edge - 2).toBeGreaterThanOrEqual(44);
+        expect(2 * (layout.inset + layout.cardHeight + layout.gap) + 44).toBe(layout.tableHeight);
       }
     }
+  });
+
+  it('swaps only the two local positions, ignoring cancelled drops', () => {
+    const ids = ['1', '2', '3', '4', '5'];
+    expect(swapSeats(ids, '1', '5')).toEqual(['5', '2', '3', '4', '1']);
+    expect(swapSeats(ids, '2', 'missing')).toBe(ids);
+    expect(ids[0]).toBe('1');
   });
 });

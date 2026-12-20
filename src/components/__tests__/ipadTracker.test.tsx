@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { fireEvent, render, screen, within } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import { useAppStore } from '@/store/useAppStore';
 import { GameDetail } from '../game/GameDetail';
 import { LiveGameTracker } from '../game/LiveGameTracker';
@@ -38,26 +38,56 @@ beforeEach(() => {
   });
 });
 
-const resize = (width: number) => fireEvent(screen.getByTestId('tracker-grid'), 'layout', { nativeEvent: { layout: { width } } });
+const resize = (width: number) => fireEvent(screen.getByTestId('tracker-grid'), 'layout', { nativeEvent: { layout: { width, height: 760 } } });
 const rotate = (player: string) => screen.getByRole('button', { name: 'tracker.rotateCard ' + player });
 
-test('a rotated seat stays attached to its player across narrow and wide windows, including undo', async () => {
-  await render(<Table editable />);
+function startGame(count: number) {
+  return useAppStore.getState().createGame({
+    format: 'commander', customFormatName: null, captureMode: 'live', friendIds: [],
+    guestNames: ['Léa', 'Nora', 'Joey', 'Anita', 'Mike', 'Tina', 'Miguel'].slice(0, count - 1),
+    commanders: [], manualPlayedAt: Date.now(), manualDurationMs: 0, pastResult: null,
+  });
+}
+
+test.each([3, 4, 5, 6, 7, 8])('all %i seats fit in two rows with one central toolbar', async (count) => {
+  await render(<GameDetail id={startGame(count)} />);
+  await resize(390);
+  const top = within(screen.getByTestId('row-top'));
+  const bottom = within(screen.getByTestId('row-bottom'));
+  expect(top.getAllByLabelText(/tracker.rotateCard/)).toHaveLength(Math.ceil(count / 2));
+  expect(bottom.getAllByLabelText(/tracker.rotateCard/)).toHaveLength(Math.floor(count / 2));
+  expect(top.getAllByLabelText(/tracker.rotateCard/).every((node) => node.props.accessibilityState.selected)).toBe(true);
+  expect(bottom.getByText('Alex')).toBeTruthy();
+  expect(screen.getByText('live.finish')).toBeTruthy();
+  expect(screen.queryByText('live.pause')).toBeNull();
+});
+
+test('turning and aligning cards preserves life and undo across window changes', async () => {
+  await render(<GameDetail id={startGame(6)} />);
   await resize(1069);
   await fireEvent.press(rotate('Léa'));
   expect(rotate('Léa').props.accessibilityState.selected).toBe(true);
   expect(rotate('Alex').props.accessibilityState.selected).toBe(false);
-  await fireEvent.press(screen.getByRole('button', { name: 'Léa, tracker.decreaseLife' }));
+  await fireEvent.press(screen.getByLabelText('Léa, tracker.decreaseLife'));
   await resize(352);
-  expect(screen.queryByLabelText('tracker.rotateCard Léa')).toBeNull();
-  expect(screen.getByText('39')).toBeTruthy();
-  await resize(680);
   expect(rotate('Léa').props.accessibilityState.selected).toBe(true);
-  await fireEvent.press(screen.getByRole('button', { name: 'tracker.undo' }));
-  expect(screen.getAllByText('40')).toHaveLength(2);
+  expect(screen.getByText('39')).toBeTruthy();
+  const menu = () => fireEvent.press(screen.getByLabelText('tracker.gameOptions'));
+  await menu();
+  await fireEvent.press(screen.getByText('tracker.alignCards'));
+  expect(screen.getAllByLabelText(/tracker.rotateCard/).every((node) => !node.props.accessibilityState.selected)).toBe(true);
+  await menu();
+  await fireEvent.press(screen.getByText('tracker.faceToFace'));
+  expect(rotate('Léa').props.accessibilityState.selected).toBe(false);
+  expect(rotate('Joey').props.accessibilityState.selected).toBe(true);
+  await resize(680);
+  await menu();
+  await fireEvent.press(screen.getByText('tracker.undoLast'));
+  expect(screen.getAllByText('40')).toHaveLength(6);
 });
 
 test('a spectator can turn a seat towards them without changing its life', async () => {
+  startGame(4);
   await render(<Table editable={false} />);
   await resize(1069);
   await fireEvent.press(rotate('Alex'));
@@ -65,7 +95,7 @@ test('a spectator can turn a seat towards them without changing its life', async
   const increase = screen.getByRole('button', { name: 'Alex, tracker.increaseLife' });
   expect(increase.props.accessibilityState.disabled).toBe(true);
   await fireEvent.press(increase);
-  expect(screen.getAllByText('40')).toHaveLength(2);
+  expect(screen.getAllByText('40')).toHaveLength(4);
 });
 
 test('a duel starts face to face, with the organizer at the bottom and the controls in the middle', async () => {
@@ -105,7 +135,7 @@ test('duel counters update the correct seat and stay read-only for spectators', 
   await fireEvent.press(screen.getByLabelText('common.close'));
   expect(within(screen.getByTestId('duel-top')).getByText(/tracker.poison 1/)).toBeTruthy();
   const updated = useAppStore.getState().games[0]!;
-  await view.rerender(<LiveGameTracker game={updated} editable={false} duel />);
+  await view.rerender(<LiveGameTracker game={updated} editable={false} />);
   expect(screen.queryByText('live.finish')).toBeNull();
   expect(screen.queryByLabelText('tracker.gameOptions')).toBeNull();
   expect(screen.getByLabelText('Alex, tracker.increaseLife')).toBeDisabled();
@@ -125,14 +155,46 @@ test('a Standard duel has no commander damage and keeps the format starting life
   expect(screen.getAllByText('tracker.poison 0')).toHaveLength(2);
 });
 
-test('three players still open the regular tracker with its controls', async () => {
-  const id = useAppStore.getState().createGame({
-    format: 'brawl', customFormatName: null, captureMode: 'live', friendIds: [], guestNames: ['Nora', 'Léa'],
-    commanders: [], manualPlayedAt: Date.now(), manualDurationMs: 0, pastResult: null,
+describe('temporary life change', () => {
+  beforeEach(() => { jest.useFakeTimers(); });
+  afterEach(() => { jest.useRealTimers(); });
+  const advance = (ms: number) => act(() => { jest.advanceTimersByTime(ms); });
+
+  test.each([2, 8])('nets repeated presses independently and expires after the last tap (%i players)', async (count) => {
+    await render(<GameDetail id={startGame(count)} />);
+    const minus = screen.getByLabelText('Léa, tracker.decreaseLife');
+    await fireEvent.press(minus);
+    await fireEvent.press(minus);
+    await advance(1200);
+    await fireEvent.press(minus);
+    expect(screen.getByText('37')).toBeTruthy();
+    expect(screen.getByText('(−3)')).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText('Léa, tracker.increaseLife'));
+    await advance(900);
+    expect(screen.getByText('(−2)')).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText('Alex, tracker.increaseLife'));
+    await advance(1099);
+    expect(screen.getByText('(−2)')).toBeTruthy();
+    await advance(1);
+    expect(screen.queryByText('(−2)')).toBeNull();
+    expect(screen.getByText('(+1)')).toBeTruthy();
+    await advance(900);
+    expect(screen.queryByText('(+1)')).toBeNull();
+    expect(screen.getByText('38')).toBeTruthy();
+    await fireEvent.press(minus);
+    expect(screen.getByText('(−1)')).toBeTruthy();
   });
-  await render(<GameDetail id={id} />);
-  expect(screen.queryByTestId('duel-top')).toBeNull();
-  expect(screen.getByTestId('tracker-grid')).toBeTruthy();
-  expect(screen.getAllByText('30')).toHaveLength(3);
-  expect(screen.getByRole('button', { name: 'live.pause' })).toBeTruthy();
+
+  test('shows only applied changes at a life limit and clears stale feedback on undo', async () => {
+    const state = useAppStore.getState();
+    const game = state.games[0]!;
+    state.setLife(game.id, game.participants[0]!.id, 9997);
+    await render(<GameDetail id={game.id} />);
+    await fireEvent(screen.getByLabelText('Alex, tracker.increaseLife'), 'longPress');
+    expect(screen.getByText('(+2)')).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText('tracker.gameOptions'));
+    await fireEvent.press(screen.getByText('tracker.undoLast'));
+    expect(screen.queryByText('(+2)')).toBeNull();
+    expect(screen.getByText('9997')).toBeTruthy();
+  });
 });

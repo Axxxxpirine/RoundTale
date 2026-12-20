@@ -35,7 +35,7 @@ export function LifeAdjustButton({
       onLongPress={() => { held.current = true; onAdjust(delta * 10); }}
       onPress={() => { if (!held.current) onAdjust(delta); }}
       style={({ pressed }) => [
-        { flex: 1, minHeight: 52, alignItems: 'center', justifyContent: 'center' },
+        { flex: 1, minHeight: 38, alignItems: 'center', justifyContent: 'center' },
         { backgroundColor: pressed ? theme.colors.atlas : theme.colors.surface },
         disabled && { opacity: 0.38 },
       ]}
