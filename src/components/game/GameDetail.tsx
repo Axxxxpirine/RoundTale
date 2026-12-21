@@ -63,7 +63,7 @@ export function GameDetail({ id, embedded = false }: { id: string; embedded?: bo
 
   if (!game) {
     if (embedded) return null;
-    return <Screen topInset={false}><Stack.Screen options={{ headerShown: true, title: t('games.title'), headerLeft: () => <NavigationBackButton fallback="/(tabs)/games" /> }} /><EmptyState title={t('games.empty')} /></Screen>;
+    return <Screen topInset={false}><Stack.Screen options={{ headerShown: true, gestureEnabled: true, title: t('games.title'), headerLeft: () => <NavigationBackButton fallback="/(tabs)/games" /> }} /><EmptyState title={t('games.empty')} /></Screen>;
   }
 
   const names = tableDisplayNames(game.participants);
@@ -124,7 +124,8 @@ export function GameDetail({ id, embedded = false }: { id: string; embedded?: bo
   if (isActive && !pendingInvite && !embedded) {
     return (
       <SafeAreaView style={{ flex: 1, backgroundColor: theme.colors.background }}>
-        <Stack.Screen options={{ headerShown: false }} />
+        {/* A rightward seat swap can otherwise pop the live screen on iPadOS. */}
+        <Stack.Screen options={{ headerShown: false, gestureEnabled: game.participants.length === 2 }} />
         <LiveGameTracker key={game.id} game={game} editable={isOrganizer} />
       </SafeAreaView>
     );
@@ -136,7 +137,7 @@ export function GameDetail({ id, embedded = false }: { id: string; embedded?: bo
         <Text accessibilityRole="header" style={[styles.detailTitle, { color: theme.colors.text }]}>
           {formatTitle}
         </Text>
-      ) : <Stack.Screen options={{ headerShown: true, title: formatTitle, headerLeft: () => <NavigationBackButton fallback="/(tabs)/games" /> }} />}
+      ) : <Stack.Screen options={{ headerShown: true, gestureEnabled: true, title: formatTitle, headerLeft: () => <NavigationBackButton fallback="/(tabs)/games" /> }} />}
       {correctionError && hasCorrections ? (
         <View accessibilityRole="alert">
           <Text style={{ color: theme.colors.error }}>{t('common.syncError')}</Text>

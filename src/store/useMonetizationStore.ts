@@ -11,6 +11,7 @@ interface MonetizationState {
   adsRemoved: boolean;
   /** Consent gathered and the Mobile Ads SDK initialized: banners may load. */
   adsReady: boolean;
+  consentVersion: number;
   /** The UMP consent rules require a way to change ad privacy choices (Europe, UK, Switzerland). */
   privacyOptionsRequired: boolean;
   /** Localized App Store price of the purchase, once fetched. */
@@ -26,6 +27,7 @@ export const useMonetizationStore = create<MonetizationState>()(
     (set) => ({
       adsRemoved: false,
       adsReady: false,
+      consentVersion: 0,
       privacyOptionsRequired: false,
       removeAdsPrice: null,
       setAdsRemoved: (adsRemoved) => set({ adsRemoved }),

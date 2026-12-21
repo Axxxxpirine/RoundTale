@@ -1,4 +1,8 @@
 jest.mock('@/services/firebase/blocks', () => ({}));
+jest.mock('react-native/Libraries/AppState/AppState', () => {
+  const events = new (require('events').EventEmitter)();
+  return { __esModule: true, default: { addEventListener: events.on.bind(events), emit: events.emit.bind(events) } };
+});
 jest.mock('@/services/errorReporting', () => ({ reportError: jest.fn() }));
 jest.mock('@react-native-async-storage/async-storage', () => require('@react-native-async-storage/async-storage/jest/async-storage-mock'));
 jest.mock('@react-native-community/netinfo', () => ({ fetch: jest.fn(async () => ({ isConnected: true })) }));
@@ -16,6 +20,7 @@ jest.mock('@/services/firebase/client', () => ({
 }));
 
 import type { CreateGameInput, UserProfile } from '@/domain/types';
+import { AppState } from 'react-native';
 import { signOutFirebase, createRemoteGame, findRemoteCreation, detachRemoteGame, updateRemoteGame, updateRemoteTracker, respondGameInviteRemote } from '@/services/firebase/client';
 import { useAppStore } from '@/store/useAppStore';
 
@@ -322,6 +327,54 @@ describe('concurrent synchronization', () => {
   test('a fallback UID from an old cache must never become a participant name', () => {
     useAppStore.setState({ friends: [{ uid: 'uid-only', handle: 'uid-only', displayName: 'uid-only', photoUrl: null, status: 'accepted' }] });
     expect(() => current().createGame({ ...createInput, friendIds: ['uid-only'] })).toThrow();
+  });
+
+  test('stale snapshots cannot roll back counters during overlapping writes', async () => {
+    jest.useFakeTimers();
+    try {
+      const id = current().createGame(createInput);
+      await Promise.resolve();
+      const game = current().games[0]!;
+      const seat = game.participants[0]!.id;
+      const life = () => current().games[0]!.tracker.players[seat]!.life;
+      const finishes: (() => void)[] = [];
+      const delay = () => new Promise<void>((resolve) => finishes.push(resolve));
+      jest.mocked(updateRemoteTracker).mockImplementationOnce(delay).mockImplementationOnce(delay);
+
+      current().adjustLife(id, seat, -3);
+      jest.advanceTimersByTime(251);
+      current().replaceRemoteGames([{ ...game }]);
+      expect(life()).toBe(37);
+      current().adjustLife(id, seat, -1);
+      jest.advanceTimersByTime(251);
+      expect(finishes).toHaveLength(2);
+      finishes[0]!();
+      await jest.advanceTimersByTimeAsync(0);
+      current().replaceRemoteGames([{ ...game }]);
+      expect(life()).toBe(36);
+      finishes[1]!();
+      await jest.advanceTimersByTimeAsync(0);
+      current().replaceRemoteGames([{ ...game, updatedAt: Date.now() }]);
+      expect(life()).toBe(40);
+    } finally { jest.useRealTimers(); }
+  });
+
+  test('leaving the foreground queues the latest counters once before the debounce ends', async () => {
+    jest.useFakeTimers();
+    try {
+      const id = current().createGame(createInput);
+      await Promise.resolve();
+      const seat = current().games[0]!.participants[0]!.id;
+      current().adjustLife(id, seat, -1);
+      current().adjustLife(id, seat, -2);
+      expect(updateRemoteTracker).not.toHaveBeenCalled();
+      const events = AppState as typeof AppState & { emit: (name: 'change', state: string) => void };
+      events.emit('change', 'inactive');
+      expect(updateRemoteTracker).toHaveBeenCalledWith(current().games[0]);
+      events.emit('change', 'background');
+      jest.advanceTimersByTime(300);
+      expect(updateRemoteTracker).toHaveBeenCalledTimes(1);
+    } finally { jest.useRealTimers(); }
   });
 
   test('a terminal snapshot invalidates the queued counter write', async () => {

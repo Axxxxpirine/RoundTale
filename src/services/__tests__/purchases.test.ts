@@ -25,6 +25,15 @@ beforeEach(() => {
   jest.mocked(iap.finishTransaction).mockClear();
 });
 
+test('listeners are in place before connecting and are not duplicated on refresh', async () => {
+  await startPurchases();
+  const connected = jest.mocked(iap.initConnection).mock.invocationCallOrder[0]!;
+  for (const listener of [iap.purchaseUpdatedListener, iap.purchaseErrorListener]) {
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(jest.mocked(listener).mock.invocationCallOrder[0]).toBeLessThan(connected);
+  }
+});
+
 test('deferred payments do not grant or finish transactions', async () => {
   jest.mocked(iap.requestPurchase).mockRejectedValueOnce({ code: 'deferred-payment' });
   expect(await buyRemoveAds()).toBe('pending');

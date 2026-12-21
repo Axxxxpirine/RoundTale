@@ -1,15 +1,16 @@
-import { router } from 'expo-router';
+import { router, Stack } from 'expo-router';
 import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import { useAppStore } from '@/store/useAppStore';
 import { GameDetail } from '../game/GameDetail';
 import { LiveGameTracker } from '../game/LiveGameTracker';
+import * as surfaces from '../game/TableSurface';
 
 jest.mock('@react-native-async-storage/async-storage', () => require('@react-native-async-storage/async-storage/jest/async-storage-mock'));
 jest.mock('@react-native-community/netinfo', () => ({}));
 jest.mock('@/services/firebase/client', () => ({ firebaseEnabled: false }));
 jest.mock('@/services/firebase/blocks', () => ({}));
 jest.mock('expo-keep-awake', () => ({ useKeepAwake: jest.fn() }));
-jest.mock('expo-router', () => ({ useIsFocused: () => true, Stack: { Screen: () => null }, router: { push: jest.fn() } }));
+jest.mock('expo-router', () => ({ useIsFocused: () => true, Stack: { Screen: jest.fn(() => null) }, router: { push: jest.fn() } }));
 jest.mock('react-native-safe-area-context', () => ({
   SafeAreaView: require('react-native').View,
   useSafeAreaInsets: () => ({ left: 0, right: 0, top: 0, bottom: 0 }),
@@ -48,6 +49,17 @@ function startGame(count: number) {
     commanders: [], manualPlayedAt: Date.now(), manualDurationMs: 0, pastResult: null,
   });
 }
+
+test('finishing a multiplayer game restores the iOS back gesture on the same screen', async () => {
+  const id = startGame(4);
+  await render(<GameDetail id={id} />);
+  const lastOptions = () => jest.mocked(Stack.Screen).mock.calls.at(-1)?.[0].options;
+  expect(lastOptions()).toMatchObject({ gestureEnabled: false });
+  await act(async () => {
+    await useAppStore.getState().finishGame(id, { type: 'draw', winnerParticipantId: null });
+  });
+  expect(lastOptions()).toMatchObject({ gestureEnabled: true });
+});
 
 test.each([3, 4, 5, 6, 7, 8])('all %i seats fit in two rows with one central toolbar', async (count) => {
   await render(<GameDetail id={startGame(count)} />);
@@ -125,6 +137,29 @@ test('a duel starts face to face, with the organizer at the bottom and the contr
   await fireEvent.press(screen.getByText('live.finish'));
   expect(router.push).toHaveBeenCalledWith('/game/' + game.id + '/finish');
   expect(useAppStore.getState().games[0]?.result).toBeNull();
+});
+
+test('an open counter sheet follows the table when an iPad window changes size', async () => {
+  const surface = jest.spyOn(surfaces, 'TableSurface');
+  try {
+    await render(<GameDetail id={startGame(8)} />);
+    await resize(375);
+    await fireEvent.press(screen.getByLabelText('tracker.openCounters Miguel'));
+    const sheet = () => surface.mock.calls.filter(([props]) => props.flipped).at(-1)?.[0];
+    expect(sheet()?.sideways).toBe(true);
+    await resize(1032);
+    expect(sheet()?.sideways).toBe(false);
+    expect(screen.getByLabelText('common.close')).toBeTruthy();
+  } finally { surface.mockRestore(); }
+});
+
+test('an accessibility press still works after a long press', async () => {
+  await render(<GameDetail id={startGame(4)} />);
+  const minus = screen.getByLabelText('Alex, tracker.decreaseLife');
+  await fireEvent(minus, 'longPress');
+  expect(screen.getByText('30')).toBeTruthy();
+  await fireEvent.press(minus);
+  expect(screen.getByText('29')).toBeTruthy();
 });
 
 test('duel counters update the correct seat and stay read-only for spectators', async () => {

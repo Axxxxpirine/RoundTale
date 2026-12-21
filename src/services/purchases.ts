@@ -20,6 +20,7 @@ export const REMOVE_ADS_PRODUCT_ID = 'ch.joey.roundtale.removeads';
 export type PurchaseOutcome = 'purchased' | 'cancelled' | 'failed' | 'pending';
 
 let connecting: Promise<boolean> | null = null;
+let listening = false;
 let pending: ((outcome: PurchaseOutcome) => void) | null = null;
 
 function settle(outcome: PurchaseOutcome) {
@@ -56,9 +57,13 @@ function connect(): Promise<boolean> {
   if (Platform.OS !== 'ios') return Promise.resolve(false);
   if (connecting) return connecting;
   connecting = (async () => {
+    // StoreKit can deliver a previously approved purchase during connection.
+    if (!listening) {
+      purchaseUpdatedListener(grant);
+      purchaseErrorListener((error) => settle(failureOutcome(error)));
+      listening = true;
+    }
     if (!(await initConnection())) throw new Error('StoreKit unavailable');
-    purchaseUpdatedListener(grant);
-    purchaseErrorListener((error) => settle(failureOutcome(error)));
     return true;
   })().catch(() => {
     connecting = null;

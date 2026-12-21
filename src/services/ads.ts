@@ -20,6 +20,7 @@ export const AD_REQUEST_OPTIONS = { requestNonPersonalizedAdsOnly: true } as con
 
 let starting: Promise<void> | null = null;
 let initialized = false;
+let consentUpdated = false;
 
 function applyConsent(info: AdsConsentInfo) {
   useMonetizationStore.getState().setPrivacyOptionsRequired(
@@ -64,7 +65,9 @@ export function startAds(): Promise<void> {
     let canRequestAds = false;
     try {
       canRequestAds = applyConsent(await AdsConsent.gatherConsent());
+      consentUpdated = true;
     } catch {
+      consentUpdated = false;
       // Offline or form unavailable: a consent given in a previous session still counts.
       const previous = await AdsConsent.getConsentInfo().catch(() => null);
       canRequestAds = previous ? applyConsent(previous) : false;
@@ -77,11 +80,13 @@ export function startAds(): Promise<void> {
 /** Lets people change their ad privacy choices (required by UMP where consent applies). */
 export async function showAdPrivacyOptions(): Promise<void> {
   if (starting) await starting;
-  const info = await AdsConsent.showPrivacyOptionsForm();
-  useMonetizationStore.getState().setAdsReady(false);
-  if (applyConsent(info)) {
-    if (!useMonetizationStore.getState().adsRemoved) await initializeSdk();
-  } else {
-    useMonetizationStore.getState().setAdsReady(false);
+  // A purchase or an offline start can leave only cached consent this session.
+  if (!consentUpdated) {
+    await AdsConsent.requestInfoUpdate();
+    consentUpdated = true;
   }
+  const info = await AdsConsent.showPrivacyOptionsForm();
+  // React may batch false -> true. Force the next banner to request a new ad.
+  useMonetizationStore.setState((state) => ({ adsReady: false, consentVersion: state.consentVersion + 1 }));
+  if (applyConsent(info) && !useMonetizationStore.getState().adsRemoved) await initializeSdk();
 }

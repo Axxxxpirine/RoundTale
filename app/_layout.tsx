@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { getLocales } from 'expo-localization';
 import { resolveProfileLocale, toAppLocale } from '@/i18n/locales';
 import NetInfo from '@react-native-community/netinfo';
-import { Stack, router } from 'expo-router';
+import { Stack, router, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { Alert, AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
@@ -57,13 +57,16 @@ function RootNavigation() {
   const [offline, setOffline] = useState<boolean | undefined>();
   // undefined until Firebase has restored (or failed to restore) its persisted session.
   const [firebaseUid, setFirebaseUid] = useState<string | null | undefined>(undefined);
+  const [section] = useSegments();
+  const canShowAds = section === '(tabs)' || section === 'settings';
 
   useEffect(() => NetInfo.addEventListener((state) => {
     setOffline(state.isConnected === false || state.isInternetReachable === false);
   }), []);
 
   useEffect(() => {
-    if (offline !== false) return;
+    // Don't present a consent form over sign-in or a game opened by deep link.
+    if (offline !== false || !canShowAds || !userId || deletionPending || (firebaseEnabled && firebaseUid !== userId)) return;
     let active = true;
     let busy = false;
     const refresh = () => {
@@ -76,10 +79,11 @@ function RootNavigation() {
     const stop = useMonetizationStore.persist.onFinishHydration(refresh);
     refresh();
     const foreground = AppState.addEventListener('change', (state) => {
-      if (state === 'active' && !useMonetizationStore.getState().removeAdsPrice) refresh();
+      const { removeAdsPrice, adsReady, adsRemoved } = useMonetizationStore.getState();
+      if (state === 'active' && (!removeAdsPrice || (!adsRemoved && !adsReady))) refresh();
     });
     return () => { active = false; stop(); foreground.remove(); };
-  }, [offline]);
+  }, [offline, canShowAds, userId, firebaseUid, deletionPending]);
 
   useEffect(() => {
     if (locale && i18n.language !== locale) void i18n.changeLanguage(locale);

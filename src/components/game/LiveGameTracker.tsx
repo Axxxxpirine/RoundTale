@@ -76,12 +76,17 @@ function CounterStepper({
   );
 }
 
-export function LiveGameTracker({ game, editable, preview = false }: LiveGameTrackerProps) {
+function KeepTableAwake() {
   useKeepAwake('magic-scorebook-live-game', { suppressDeactivateWarnings: true });
+  return null;
+}
+
+export function LiveGameTracker({ game, editable, preview = false }: LiveGameTrackerProps) {
   const { t, i18n } = useTranslation();
   const theme = useTheme();
   const lifeChanges = useLifeChanges(game.id);
-  const [sheetOrientation, setSheetOrientation] = useState({ flipped: false, sideways: false });
+  const [sideways, setSideways] = useState(false);
+  const [sheetFlipped, setSheetFlipped] = useState(false);
   const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null);
   const [lifeEditorPlayerId, setLifeEditorPlayerId] = useState<string | null>(null);
   const [lifeDraft, setLifeDraft] = useState('');
@@ -185,14 +190,16 @@ export function LiveGameTracker({ game, editable, preview = false }: LiveGameTra
 
   return (
     <>
+      {!preview && focused && <KeepTableAwake />}
       <LiveTable
         game={game}
         editable={editable}
         preview={preview}
         names={tableNames}
         lifeChanges={lifeChanges}
-        onOpenCounters={(id, flipped, sideways) => {
-          setSheetOrientation({ flipped, sideways });
+        onSidewaysChange={setSideways}
+        onOpenCounters={(id, flipped) => {
+          setSheetFlipped(flipped);
           setSelectedPlayerId(id);
         }}
         onEditLife={openLifeEditor}
@@ -200,15 +207,15 @@ export function LiveGameTracker({ game, editable, preview = false }: LiveGameTra
       />
       {/* A sideways sheet opens across the full width of the table. */}
       <Modal
-        animationType={sheetOrientation.sideways ? 'fade' : 'slide'}
+        animationType={sideways ? 'fade' : 'slide'}
         transparent={Platform.OS === 'android'}
-        presentationStyle={Platform.OS === 'ios' && !sheetOrientation.sideways ? 'pageSheet' : 'overFullScreen'}
+        presentationStyle={Platform.OS === 'ios' && !sideways ? 'pageSheet' : 'overFullScreen'}
         visible={selectedParticipant !== null}
         onRequestClose={closeSheet}
       >
         <View style={[styles.sheetHost, Platform.OS === 'android' && { backgroundColor: theme.colors.scrim }]}>
           <SafeAreaView style={[Platform.OS === 'android' ? styles.androidSheet : styles.modalSafe, { backgroundColor: theme.colors.background }]}>
-            <TableSurface {...sheetOrientation}>
+            <TableSurface sideways={sideways} flipped={sheetFlipped}>
               <View style={[styles.modalHeader, { borderBottomColor: theme.colors.line }]}>
                 <View style={styles.modalTitleBlock}>
                   <Text maxFontSizeMultiplier={1.45} numberOfLines={1} style={[styles.modalTitle, { color: theme.colors.text }]}>{playerName(selectedPlayerId)}</Text>

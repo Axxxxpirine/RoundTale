@@ -13,20 +13,22 @@ export function useBannerSlot() {
   const { left, right } = useSafeAreaInsets();
   const enabled = useMonetizationStore((state) => state.adsReady && !state.adsRemoved);
   const layout = enabled && BANNER_UNIT_ID ? bannerLayout(width - left - right, height) : null;
-  const [failedWidth, setFailedWidth] = useState<number | null>(null);
-  // No fill: give the space back. Retry on a new window size or the next foreground.
+  const consentVersion = useMonetizationStore((state) => state.consentVersion);
+  const [failure, setFailure] = useState<{ width: number; consentVersion: number } | null>(null);
+  // No fill: give the space back. Retry after resizing, a consent change or the next foreground.
   useEffect(() => {
-    if (failedWidth === null) return;
-    if (failedWidth !== layout?.width) {
-      setFailedWidth(null);
+    if (!failure) return;
+    if (failure.width !== layout?.width || failure.consentVersion !== consentVersion) {
+      setFailure(null);
       return;
     }
     const listener = AppState.addEventListener('change', (state) => {
-      if (state === 'active') setFailedWidth(null);
+      if (state === 'active') setFailure(null);
     });
     return () => listener.remove();
-  }, [failedWidth, layout?.width]);
-  return layout && layout.width !== failedWidth ? { ...layout, onFailure: () => setFailedWidth(layout.width) } : null;
+  }, [failure, layout?.width, consentVersion]);
+  if (!layout || (failure?.width === layout.width && failure.consentVersion === consentVersion)) return null;
+  return { ...layout, onFailure: () => setFailure({ width: layout.width, consentVersion }) };
 }
 
 /** Outside the navigator, always below the tabs and separated by a non-interactive gutter. */
@@ -34,6 +36,7 @@ export function AdBanner({ width, minHeight, onFailure }: NonNullable<ReturnType
   const theme = useTheme();
   const { left, right, bottom } = useSafeAreaInsets();
   const [settledWidth, setSettledWidth] = useState<number | null>(null);
+  const consentVersion = useMonetizationStore((state) => state.consentVersion);
   // Never crop an old creative into a smaller window. Request only the settled width.
   useEffect(() => {
     setSettledWidth(null);
@@ -57,6 +60,7 @@ export function AdBanner({ width, minHeight, onFailure }: NonNullable<ReturnType
       <View pointerEvents="box-none" style={[styles.creative, { minHeight }]}>
         {width === settledWidth && (
           <BannerAd
+            key={consentVersion}
             width={width}
             unitId={BANNER_UNIT_ID}
             size={BannerAdSize.ANCHORED_ADAPTIVE_BANNER}

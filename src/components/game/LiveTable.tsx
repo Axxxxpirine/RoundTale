@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { router } from 'expo-router';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
@@ -23,12 +23,13 @@ interface TableProps {
   editable: boolean;
   preview: boolean;
   lifeChanges: ReturnType<typeof useLifeChanges>;
-  onOpenCounters: (id: string, flipped: boolean, sideways: boolean) => void;
+  onSidewaysChange: (sideways: boolean) => void;
+  onOpenCounters: (id: string, flipped: boolean) => void;
   onEditLife: (id: string) => void;
   onReset: () => void;
 }
 
-export function LiveTable({ game, names, editable, preview, lifeChanges, onOpenCounters, onEditLife, onReset }: TableProps) {
+export function LiveTable({ game, names, editable, preview, lifeChanges, onSidewaysChange, onOpenCounters, onEditLife, onReset }: TableProps) {
   const { t } = useTranslation();
   const { colors } = useTheme();
   const { windowTop } = usePageLayout();
@@ -41,6 +42,7 @@ export function LiveTable({ game, names, editable, preview, lifeChanges, onOpenC
   const count = game.participants.length;
   const duel = count === 2;
   const { sideways, bottom, dense, inset, gap, edge, cardWidth, lifeSize } = trackerLayout(width, height, count);
+  useLayoutEffect(() => onSidewaysChange(sideways), [onSidewaysChange, sideways]);
   const compact = duel && dense && width >= 500;
   const narrow = cardWidth < 235;
   const [order, setOrder] = useState<string[]>([]);
@@ -106,10 +108,10 @@ export function LiveTable({ game, names, editable, preview, lifeChanges, onOpenC
           highlighted && { borderColor: colors.coral, borderWidth: 2 },
           drag?.source === id && { opacity: 0.65 },
         ]}>
-        <View {...(!duel ? handlers(id) : {})} style={compact ? styles.side : { height: edge }}>
+        <View {...(!duel && !preview ? handlers(id) : {})} style={compact ? styles.side : { height: edge }}>
           <Pressable accessibilityRole={canRotate ? 'button' : 'text'}
             accessibilityLabel={[canRotate ? t('tracker.rotateCard', { name }) : name, labels, warnings].filter(Boolean).join(', ')}
-            accessibilityHint={!duel ? t('tracker.seatHint') : undefined}
+            accessibilityHint={!duel && !preview ? t('tracker.seatHint') : undefined}
             accessibilityState={{ selected: flipped }} disabled={!canRotate} onPress={() => rotate(index)}
             style={({ pressed }) => [styles.header, pressed && { backgroundColor: colors.atlas }]}>
             {thresholds.reached ? <AppIcon name="warning" size={16} color={colors.error} /> :
@@ -137,7 +139,7 @@ export function LiveTable({ game, names, editable, preview, lifeChanges, onOpenC
           {button(1)}
         </View>
         <Pressable accessibilityRole="button" accessibilityLabel={t('tracker.openCounters', { name })}
-          accessibilityValue={{ text: summary }} onPress={() => onOpenCounters(id, flipped, sideways)}
+          accessibilityValue={{ text: summary }} onPress={() => onOpenCounters(id, flipped)}
           style={({ pressed }) => [styles.counters, compact ? styles.side : { height: edge }, narrow && styles.smallCounters, { borderColor: colors.line }, pressed && { backgroundColor: colors.atlas }]}>
           <Text adjustsFontSizeToFit numberOfLines={2} maxFontSizeMultiplier={1.3} style={[styles.summary, narrow && styles.smallSummary, { color: thresholds.poison || thresholds.commanderDamage ? colors.error : colors.textMuted }]}>{summary}</Text>
           <AppIcon name="chevron" size={13} color={colors.textMuted} />
@@ -161,7 +163,7 @@ export function LiveTable({ game, names, editable, preview, lifeChanges, onOpenC
   );
 
   return (
-    <View testID="tracker-grid" style={[styles.root, { marginTop: windowTop }]} onLayout={(event) => setSize(event.nativeEvent.layout)}>
+    <View testID="tracker-grid" style={[styles.root, !preview && { marginTop: windowTop }]} onLayout={(event) => setSize(event.nativeEvent.layout)}>
       <TableSurface sideways={sideways} flipped={false}>
         <View style={[styles.table, { gap, padding: inset }]}>
           {row(bottom, count)}

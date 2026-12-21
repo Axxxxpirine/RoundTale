@@ -1,4 +1,3 @@
-import { useRef } from 'react';
 import { Pressable } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { AppIcon } from '@/components/ui/AppIcon';
@@ -21,7 +20,6 @@ export function LifeAdjustButton({
 }) {
   const theme = useTheme();
   const { t } = useTranslation();
-  const held = useRef(false);
   return (
     <Pressable
       accessibilityRole="button"
@@ -31,9 +29,8 @@ export function LifeAdjustButton({
       accessibilityState={{ disabled }}
       disabled={disabled}
       delayLongPress={420}
-      onPressIn={() => { held.current = false; }}
-      onLongPress={() => { held.current = true; onAdjust(delta * 10); }}
-      onPress={() => { if (!held.current) onAdjust(delta); }}
+      onLongPress={() => onAdjust(delta * 10)}
+      onPress={() => onAdjust(delta)}
       style={({ pressed }) => [
         { flex: 1, minHeight: 38, alignItems: 'center', justifyContent: 'center' },
         { backgroundColor: pressed ? theme.colors.atlas : theme.colors.surface },

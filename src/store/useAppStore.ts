@@ -169,18 +169,36 @@ function makeId(prefix: string) {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-const trackerSyncTimers = new Map<string, ReturnType<typeof setTimeout>>();
+// Keep the latest local counters across snapshots until Firestore acknowledges
+// their write. An older completion must never clear a newer edit or session.
+type CounterWrite = { timer: ReturnType<typeof setTimeout> | null };
+const counterWrites = new Map<string, CounterWrite>();
 
 function cancelTrackerSync() {
-  trackerSyncTimers.forEach((timer) => clearTimeout(timer));
-  trackerSyncTimers.clear();
+  counterWrites.forEach((_, id) => cancelTrackerSyncFor(id));
 }
 
 /** A write that carries the whole game (pause, result, correction) replaces any pending counter sync. */
 function cancelTrackerSyncFor(gameId: string) {
-  const timer = trackerSyncTimers.get(gameId);
-  if (timer) clearTimeout(timer);
-  trackerSyncTimers.delete(gameId);
+  const write = counterWrites.get(gameId);
+  if (write?.timer != null) clearTimeout(write.timer);
+  counterWrites.delete(gameId);
+}
+
+function sendCounters(gameId: string) {
+  const write = counterWrites.get(gameId);
+  if (write?.timer == null) return;
+  clearTimeout(write.timer);
+  write.timer = null;
+  const state = useAppStore.getState();
+  const latest = state.games.find((game) => game.id === gameId);
+  if (!latest || !mayQueueUpdate(state.pendingGames, gameId) || !['live', 'paused'].includes(latest.status)) {
+    counterWrites.delete(gameId);
+    return;
+  }
+  void updateRemoteTracker(latest).catch(syncFailure('sync game counters')).finally(() => {
+    if (counterWrites.get(gameId) === write) counterWrites.delete(gameId);
+  });
 }
 
 type PersistedState = Pick<AppState, 'user' | 'friends' | 'guests' | 'games' | 'notifications' | 'blockedUsers' | 'pendingGames' | 'deletionPending'>;
@@ -203,7 +221,9 @@ function flushPersist() {
 }
 
 NativeAppState.addEventListener?.('change', (state) => {
-  if (state !== 'active') flushPersist();
+  if (state === 'active') return;
+  counterWrites.forEach((_, id) => sendCounters(id));
+  flushPersist();
 });
 
 const groupedStorage: PersistStorage<PersistedState> = {
@@ -250,14 +270,8 @@ function commitTrackerMutation(
   if (!changed) return;
   const user = get().user;
   if (!firebaseEnabled || !user) return;
-  const previousTimer = trackerSyncTimers.get(gameId);
-  if (previousTimer) clearTimeout(previousTimer);
-  trackerSyncTimers.set(gameId, setTimeout(() => {
-    trackerSyncTimers.delete(gameId);
-    const latest = get().games.find((game) => game.id === gameId);
-    if (!latest || !mayQueueUpdate(get().pendingGames, gameId) || !['live', 'paused'].includes(latest.status)) return;
-    void updateRemoteTracker(latest).catch(syncFailure('sync game counters'));
-  }, 250));
+  cancelTrackerSyncFor(gameId);
+  counterWrites.set(gameId, { timer: setTimeout(() => sendCounters(gameId), 250) });
 }
 
 function syncFailure(action: string) {
@@ -334,11 +348,12 @@ export const useAppStore = create<AppState>()(
           if (state.pendingGames[game.id]) return withSeatReplies(local, game);
           const active = game.status === 'live' || game.status === 'paused';
           if (!active) cancelTrackerSyncFor(game.id);
-          const keepTracker = active && trackerSyncTimers.has(game.id);
+          const keepTracker = active && counterWrites.has(game.id);
           if (!keepTracker && !local.corrections.length && !Object.keys(local.ratingsByUser).length) return game;
           return {
             ...game,
             tracker: keepTracker ? local.tracker : game.tracker,
+            updatedAt: keepTracker ? Math.max(local.updatedAt, game.updatedAt) : game.updatedAt,
             ratingsByUser: { ...local.ratingsByUser, ...game.ratingsByUser },
             corrections: local.corrections,
           };
